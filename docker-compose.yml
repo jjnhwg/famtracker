@@ -72,7 +72,7 @@ services:
       KAFKA_BOOTSTRAP: kafka:29092
       DATABASE_URL: postgresql://famtracker:famtracker@postgres:5432/famtracker
       SECRET_KEY: dev-only-secret-change-me   # signs login cookies; set a real one when deploying
-      PUBLIC_BASE_URL: http://localhost:8001  # private links look like <this>/m/<token>
+      PUBLIC_BASE_URL: http://localhost:5173  # private links open the web app: <this>/m/<token>
     depends_on:
       kafka-init:
         condition: service_completed_successfully
