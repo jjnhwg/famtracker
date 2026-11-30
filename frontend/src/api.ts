@@ -6,13 +6,15 @@
 // The consumer services update Postgres a moment later, which is why the UI
 // re-reads the summary shortly after each write.
 
-export type HabitKey = "walk" | "reading" | "water";
+/** A built-in habit, or the name of one someone made up ("Stretch", "Practice piano"). */
+export type PresetKey = "walk" | "reading" | "water";
+export type HabitKey = string;
 export type Role = "owner" | "member";
 
-export const HABITS: { key: HabitKey; label: string; unit: string; verb: string; amounts: number[] }[] = [
+export const HABITS: { key: PresetKey; label: string; unit: string; verb: string; amounts: number[] }[] = [
   { key: "walk", label: "Walk", unit: "minutes", verb: "walked", amounts: [10, 20, 30, 45] },
   { key: "reading", label: "Reading", unit: "pages", verb: "read", amounts: [5, 10, 20, 30] },
-  { key: "water", label: "Water", unit: "glasses", verb: "drank", amounts: [1, 2, 3, 4] },
+  { key: "water", label: "Water", unit: "glasses", verb: "drank", amounts: [2, 4, 6, 8] },
 ];
 
 export interface Me {
@@ -46,6 +48,7 @@ export interface MemberSummary {
   today: "done" | "rest" | "pending";
   week: Partial<Record<HabitKey, number>>;
   goals: Partial<Record<HabitKey, number>>;
+  units?: Partial<Record<HabitKey, string>>; // custom habits' units (older APIs leave it out)
 }
 
 export interface Summary {
@@ -155,9 +158,11 @@ export const api = {
   summary: (familyId: string) => request<Summary>("GET", `/families/${familyId}/summary`),
 
   // ---- write side (→ Kafka)
-  checkIn: (habit: HabitKey, amount: number, userId?: string) => publish("/checkins", { habit, amount, userId }),
+  checkIn: (habit: HabitKey, amount: number, userId?: string, unit?: string) =>
+    publish("/checkins", { habit, amount, userId, unit: isPreset(habit) ? undefined : unit }),
   skip: (habit: HabitKey, userId?: string) => publish("/skips", { habit, userId }),
-  setGoal: (habit: HabitKey, dailyTarget: number, userId?: string) => publish("/goals", { habit, dailyTarget, userId }),
+  setGoal: (habit: HabitKey, dailyTarget: number, userId?: string, unit?: string) =>
+    publish("/goals", { habit, dailyTarget, userId, unit: isPreset(habit) ? undefined : unit }),
 };
 
 export function browserTimezone(): string {
@@ -168,6 +173,122 @@ export function browserTimezone(): string {
   }
 }
 
-export function habitInfo(key: HabitKey) {
-  return HABITS.find((h) => h.key === key)!;
+export function isPreset(key: HabitKey): key is PresetKey {
+  return HABITS.some((h) => h.key === key);
+}
+
+/** Label, unit and quick amounts for any habit; custom ones derive theirs from the unit and target. */
+export function habitInfo(key: HabitKey, unit?: string, target?: number) {
+  const preset = HABITS.find((h) => h.key === key);
+  if (preset) return preset;
+  const u = unit || "times";
+  return { key, label: key, unit: u, verb: "did", amounts: quickAmounts(u, target) };
+}
+
+function quickAmounts(unit: string, target?: number): number[] {
+  if (!target) return customTargets(unit);
+  const raw = [Math.round(target / 2), target, Math.round(target * 1.5), target * 2];
+  const out = [...new Set(raw.filter((n) => n > 0 && n <= 1440))];
+  return out.length >= 2 ? out : customTargets(unit);
+}
+
+/** Units offered when making your own habit. */
+export const CUSTOM_UNITS = ["minutes", "times", "reps", "pages"];
+
+/** Daily targets offered for a custom habit, by unit. */
+export function customTargets(unit: string): number[] {
+  return { minutes: [5, 10, 15, 30], times: [1, 2, 3, 5], reps: [10, 20, 30, 50], pages: [5, 10, 20, 30] }[unit] ?? [1, 5, 10, 20];
+}
+
+// ---- habits as people see them: "Walk 20 minutes", "Did Mom read 10 pages today?"
+// A person's habit is a daily goal (GOAL_CHANGED): a built-in one, or one they named.
+
+export interface UserHabit {
+  key: HabitKey;
+  target: number;
+  unit?: string; // custom habits only
+}
+
+/** Daily targets offered when picking a habit. */
+export const TARGETS: Record<PresetKey, number[]> = { walk: [10, 20, 30, 60], reading: [5, 10, 20, 30], water: [4, 6, 8, 10] };
+
+const WORDS: Record<PresetKey, { Verb: string; verb: string; past: string; one: string; many: string }> = {
+  walk: { Verb: "Walk", verb: "walk", past: "walked", one: "minute", many: "minutes" },
+  reading: { Verb: "Read", verb: "read", past: "read", one: "page", many: "pages" },
+  water: { Verb: "Drink", verb: "drink", past: "drank", one: "glass of water", many: "glasses of water" },
+};
+
+/** Built-ins first (in their usual order), then custom habits by name. */
+export function habitsOf(m: MemberSummary): UserHabit[] {
+  const preset = HABITS.filter((h) => m.goals[h.key]).map((h) => ({ key: h.key as HabitKey, target: m.goals[h.key]! }));
+  const custom = Object.keys(m.goals)
+    .filter((k) => !isPreset(k) && m.goals[k])
+    .sort((a, b) => a.localeCompare(b))
+    .map((k) => ({ key: k, target: m.goals[k]!, unit: m.units?.[k] }));
+  return [...preset, ...custom];
+}
+
+/** "1 minute", "3 times", "1 rep" */
+export function amountText(key: HabitKey, n: number, unit?: string): string {
+  if (isPreset(key)) {
+    const w = WORDS[key];
+    return `${n} ${n === 1 ? w.one : w.many}`;
+  }
+  const u = unit || "times";
+  if (n === 1) {
+    if (u === "times") return "once";
+    if (u.endsWith("s") && !u.endsWith("ss")) return `1 ${u.slice(0, -1)}`;
+  }
+  return `${n} ${u}`;
+}
+
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** "Walk 20 minutes" · "Stretch 10 minutes" */
+export function habitLabel(h: UserHabit): string {
+  const verb = isPreset(h.key) ? WORDS[h.key].Verb : h.key;
+  return `${verb} ${amountText(h.key, h.target, h.unit)}`;
+}
+
+/** "Did you walk 20 minutes today?" / "Did Mom stretch 10 minutes today?" */
+export function habitQuestion(h: UserHabit, who: string): string {
+  const verb = isPreset(h.key) ? WORDS[h.key].verb : lower(h.key);
+  return `Did ${who} ${verb} ${amountText(h.key, h.target, h.unit)} today?`;
+}
+
+/** "Mom walked 20 minutes" · "Mom logged stretch: 10 minutes" */
+export function habitPast(key: HabitKey, n: number, who: string, unit?: string): string {
+  if (isPreset(key)) return `${who} ${WORDS[key].past} ${amountText(key, n)}`;
+  return `${who} logged ${lower(key)}: ${amountText(key, n, unit)}`;
+}
+
+// ---- the last 7 days, as dots
+
+export type DayKind = "done" | "rest" | "missed" | "pending";
+
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Reconstructed from the streak (current run + last day): the run's days are
+ * done, today is pending until checked in, and everything else counts as missed.
+ * There's no per-day history table yet, so days before a broken streak are a best guess.
+ */
+export function lastSevenDays(m: MemberSummary, today: string): { date: string; label: string; kind: DayKind }[] {
+  const { current, lastDate } = m.streak;
+  const start = lastDate && current > 0 ? addDays(lastDate, -(current - 1)) : lastDate;
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const date = addDays(today, -i);
+    let kind: DayKind;
+    if (date === today) kind = m.today;
+    else if (lastDate && start && date >= start && date <= lastDate) kind = "done";
+    else kind = "missed";
+    const label = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "narrow" });
+    out.push({ date, label, kind: kind === "pending" && date !== today ? "missed" : kind });
+  }
+  return out;
 }

@@ -1,31 +1,53 @@
 import { useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import type { Me } from "./api";
 import { api, setMemberToken } from "./api";
 import { Screen, Spinner } from "./components/Layout";
+import CheckIn from "./pages/CheckIn";
+import Circle from "./pages/Circle";
+import HabitSetup from "./pages/HabitSetup";
+import Invite from "./pages/Invite";
 import Login from "./pages/Login";
-import People from "./pages/People";
-import Today from "./pages/Today";
+import type { Session } from "./session";
+import { useSession } from "./session";
 
 /**
- * "/"            organizer (session cookie) or a member who opened their link before (member cookie)
- * "/m/:token"    a member's private link: the link IS the login
- * "/people"      add family members, copy / reset their links (organizer)
- * "/login"       organizer sign up / log in
+ * Signed in with a cookie (organizer, or a member who opened their link before):
+ *   "/"          organizer: everyone's streaks · member: their check-in
+ *   "/family"    everyone's streaks (members)
+ *   "/checkin"   your check-in (organizer: ?for=<userId> logs for someone)
+ *   "/habit"     pick / change a habit (organizer: ?for=<userId>)
+ *   "/invite"    invite someone, copy / reset links (organizer)
+ * A member's private link (the link IS the login):
+ *   "/m/:token"  their check-in · "/m/:token/family" · "/m/:token/habit"
  */
 export default function App() {
   return (
     <Routes>
-      <Route path="/m/:token" element={<MemberLink />} />
       <Route path="/login" element={<Login />} />
-      <Route path="/" element={<SignedIn page="today" />} />
-      <Route path="/people" element={<SignedIn page="people" />} />
+      <Route path="/m/:token" element={<MemberLink />}>
+        <Route index element={<CheckIn />} />
+        <Route path="family" element={<Circle />} />
+        <Route path="habit" element={<HabitSetup />} />
+      </Route>
+      <Route element={<SignedIn />}>
+        <Route path="/" element={<Home />} />
+        <Route path="/family" element={<Circle />} />
+        <Route path="/checkin" element={<CheckIn />} />
+        <Route path="/habit" element={<HabitSetup />} />
+        <Route path="/invite" element={<Invite />} />
+        <Route path="/people" element={<Navigate to="/invite" replace />} />
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
-function SignedIn({ page }: { page: "today" | "people" }) {
+function Home() {
+  return useSession().me.role === "owner" ? <Circle /> : <CheckIn />;
+}
+
+function SignedIn() {
   const navigate = useNavigate();
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +62,7 @@ function SignedIn({ page }: { page: "today" | "people" }) {
 
   if (error) return <Unreachable message={error} />;
   if (!me) return <Spinner />;
-  return page === "today" ? <Today me={me} base="" /> : <People me={me} base="" />;
+  return <Outlet context={{ me, base: "" } satisfies Session} />;
 }
 
 function MemberLink() {
@@ -56,7 +78,7 @@ function MemberLink() {
 
   if (error) return <Unreachable message={error} />;
   if (!me) return <Spinner />;
-  return <Today me={me} base={`/m/${token}`} />;
+  return <Outlet context={{ me, base: `/m/${token}` } satisfies Session} />;
 }
 
 function Unreachable({ message }: { message: string }) {

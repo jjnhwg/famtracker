@@ -1,0 +1,209 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import type { MemberSummary } from "../api";
+import { habitLabel, habitsOf, lastSevenDays } from "../api";
+import { WeekDots } from "../components/Habit";
+import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
+import { Avatar, ErrorBox, Spinner, primaryBtn } from "../components/Layout";
+import { Shell } from "../components/Shell";
+import { paths, useSession } from "../session";
+import { useLinks, useSummary } from "../useSummary";
+
+/** Design 1 "Your circle": everyone's habit, streak and last 7 days, on one screen. */
+export default function Circle() {
+  const session = useSession();
+  const { me } = session;
+  const p = paths(session);
+  const owner = me.role === "owner";
+  const { summary, error, load } = useSummary(me.familyId);
+  const { links } = useLinks(me);
+  const [nudged, setNudged] = useState<Record<string, boolean>>({});
+
+  if (!summary) {
+    return (
+      <Shell active="circle">
+        {error ? <div className="px-5 pt-10"><ErrorBox message={error} onRetry={load} /></div> : <Spinner />}
+      </Shell>
+    );
+  }
+
+  // You first, then whoever still needs to check in, then the rest.
+  const order = (m: MemberSummary) => (m.userId === me.userId ? 0 : m.today === "pending" ? 1 : 2);
+  const members = [...summary.members].sort((a, b) => order(a) - order(b) || b.streak.current - a.streak.current);
+  const doneCount = members.filter((m) => m.today !== "pending").length;
+  const pct = Math.round((100 * doneCount) / members.length);
+  const dateText = new Date(`${summary.today}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  const mine = members.find((m) => m.userId === me.userId);
+
+  return (
+    <Shell active="circle">
+      <header className="flex flex-col gap-3.5 px-5 pb-3 pt-7 lg:gap-4 lg:p-0 lg:pb-7">
+        <div className="flex items-center justify-between lg:hidden">
+          <div className="flex items-center gap-1">
+            {!owner && (
+              <Link to={p.checkin} aria-label="Back to my check-in" className="-ml-3 flex h-11 w-11 items-center justify-center rounded-full active:bg-chip">
+                <BackIcon />
+              </Link>
+            )}
+            <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted">{me.familyName}</div>
+          </div>
+          {owner && (
+            <Link to={p.invite} aria-label="Invite someone" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
+              <PlusIcon />
+            </Link>
+          )}
+        </div>
+        <div className="flex flex-col gap-3.5 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between lg:gap-4">
+          <div className="flex items-end justify-between lg:block">
+            <div>
+              <h1 className="font-display text-[34px] font-semibold leading-tight tracking-[-0.02em] lg:text-[40px]">Today</h1>
+              <div className="mt-0.5 text-[15px] text-muted lg:text-base">{dateText}</div>
+            </div>
+            <div className="text-right lg:hidden">
+              <div className="font-display text-[22px] font-semibold">
+                {doneCount} of {members.length}
+              </div>
+              <div className="text-[13px] text-muted">done today</div>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 lg:w-[320px]">
+            <div className="hidden justify-between text-sm lg:flex">
+              <span className="font-semibold">
+                {doneCount} of {members.length} done today
+              </span>
+              <span className="text-muted">{pct}%</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded bg-line" role="progressbar" aria-label="Done today" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-2 rounded bg-done transition-[width]" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <section aria-label="Everyone today" className="grid flex-grow content-start gap-2.5 px-4 pb-4 pt-2 lg:grid-cols-[repeat(auto-fill,minmax(270px,1fr))] lg:gap-3.5 lg:p-0">
+        {members.map((m) => (
+          <PersonCard
+            key={m.userId}
+            m={m}
+            today={summary.today}
+            isMe={m.userId === me.userId}
+            checkinHref={m.userId === me.userId ? p.checkin : owner ? `${p.checkin}?for=${m.userId}` : undefined}
+            nudge={
+              owner && m.userId !== me.userId && links[m.userId]
+                ? { href: smsNudge(m, links[m.userId]), sent: !!nudged[m.userId], onSend: () => setNudged((n) => ({ ...n, [m.userId]: true })) }
+                : undefined
+            }
+          />
+        ))}
+
+        {members.length === 1 && owner && (
+          <div className="flex flex-col items-center gap-3 rounded-[18px] border-2 border-dashed border-field px-5 py-8 text-center">
+            <div className="font-display text-xl font-semibold">It’s just you so far</div>
+            <p className="text-[15px] text-muted">Invite someone. They’ll get a link, no app or password, and show up here with their streak.</p>
+            <Link to={p.invite} className={`${primaryBtn} mt-1 w-auto px-6`}>
+              <PlusIcon size={18} />
+              Invite your first person
+            </Link>
+          </div>
+        )}
+      </section>
+
+      <footer className="px-4 pb-2 pt-2 lg:hidden">
+        {mine?.today === "pending" ? (
+          <Link to={p.checkin} className={primaryBtn}>
+            <CheckIcon size={18} />
+            Check in today
+          </Link>
+        ) : owner ? (
+          <Link to={p.invite} className={primaryBtn}>
+            <PlusIcon size={18} />
+            Invite someone
+          </Link>
+        ) : null}
+      </footer>
+    </Shell>
+  );
+}
+
+function smsNudge(m: MemberSummary, link: string): string {
+  const h = habitsOf(m)[0];
+  const what = h ? habitLabel(h).toLowerCase() : "check in";
+  const text = `Hi ${m.name}! Just a nudge: don't forget to ${what} today so your streak keeps going. ${link}`;
+  return `sms:?&body=${encodeURIComponent(text)}`;
+}
+
+function PersonCard({
+  m,
+  today,
+  isMe,
+  checkinHref,
+  nudge,
+}: {
+  m: MemberSummary;
+  today: string;
+  isMe: boolean;
+  checkinHref?: string;
+  nudge?: { href: string; sent: boolean; onSend: () => void };
+}) {
+  const habits = habitsOf(m);
+  const habitText = habits.length ? habits.map(habitLabel).join(" · ") : "No habit picked yet";
+  const n = m.streak.current;
+
+  const top = (
+    <>
+      <Avatar name={m.name} dark={isMe} />
+      <div className="min-w-0 flex-grow">
+        <div className="text-base font-semibold">{isMe ? "You" : m.name}</div>
+        <div className={`truncate text-sm ${habits.length ? "text-muted" : "italic text-faint"}`}>{habitText}</div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1" aria-label={`${n} day streak`}>
+        <FlameIcon className={n > 0 ? "text-ember" : "text-faint"} />
+        <span className={`font-display text-xl font-bold ${n > 0 ? "text-ember" : "text-faint"}`}>{n}</span>
+        <span className="text-[12px] text-muted">{n === 1 ? "day" : "days"}</span>
+      </div>
+    </>
+  );
+
+  return (
+    <article className="flex flex-col gap-3 rounded-[18px] border border-line bg-surface px-4 py-3.5 lg:p-[18px]">
+      {checkinHref ? (
+        <Link to={checkinHref} className="-m-1 flex items-center gap-3 rounded-xl p-1 active:bg-chip" aria-label={isMe ? "Open my check-in" : `Log for ${m.name}`}>
+          {top}
+        </Link>
+      ) : (
+        <div className="flex items-center gap-3">{top}</div>
+      )}
+
+      <div className="flex items-center justify-between gap-2">
+        <WeekDots days={lastSevenDays(m, today)} />
+        <Status m={m} isMe={isMe} checkinHref={checkinHref} nudge={nudge} />
+      </div>
+    </article>
+  );
+}
+
+const pill = "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold";
+
+function Status({ m, isMe, checkinHref, nudge }: { m: MemberSummary; isMe: boolean; checkinHref?: string; nudge?: { href: string; sent: boolean; onSend: () => void } }) {
+  if (m.today === "done")
+    return (
+      <span className={`${pill} bg-chip`}>
+        <CheckIcon size={14} />
+        Done
+      </span>
+    );
+  if (m.today === "rest") return <span className={`${pill} bg-chip text-muted`}>Rest day</span>;
+  if (isMe && checkinHref)
+    return (
+      <Link to={checkinHref} className={`${pill} bg-done text-on-done`}>
+        Check in
+      </Link>
+    );
+  if (nudge)
+    return (
+      <a href={nudge.href} onClick={nudge.onSend} className={`${pill} border border-ember bg-surface text-ember active:bg-chip`}>
+        {nudge.sent ? "Nudged ✓" : "Send a nudge"}
+      </a>
+    );
+  return <span className={`${pill} border border-dashed border-ember text-ember`}>Not yet</span>;
+}
