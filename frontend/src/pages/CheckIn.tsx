@@ -1,11 +1,11 @@
 import { type FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { HabitKey, MemberSummary, Published, UserHabit } from "../api";
-import { api, habitInfo, habitPast, habitQuestion, habitsOf, lastSevenDays } from "../api";
+import { api, habitInfo, isYesNo, habitPast, habitQuestion, habitsOf, lastSevenDays } from "../api";
 import { HabitIcon, WeekDots } from "../components/Habit";
 import { BackIcon, CheckIcon, FlameIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, inputCls, primaryBtn } from "../components/Layout";
-import { Shell } from "../components/Shell";
+import { SettingsButton, Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
 import { useSummary } from "../useSummary";
 
@@ -67,6 +67,11 @@ export default function CheckIn() {
               <Link to={p.circle} aria-label="Back to everyone" className="absolute -left-3 -top-2 flex h-11 w-11 items-center justify-center rounded-full active:bg-chip lg:hidden">
                 <BackIcon />
               </Link>
+            )}
+            {mine && (
+              <div className="absolute -right-3 -top-2 lg:hidden">
+                <SettingsButton />
+              </div>
             )}
             <div className="text-base text-muted">
               {mine ? `Hi ${me.name} · ${weekday}` : `Logging for ${subject.name} · ${weekday}`}
@@ -215,9 +220,11 @@ function MoreOptions({
   return (
     <div className="flex w-full max-w-sm flex-col items-center gap-3">
       <div className="flex flex-wrap justify-center gap-x-1 text-sm">
-        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip">
-          Log a different amount
-        </button>
+        {!isYesNo(habit) && (
+          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip">
+            Log a different amount
+          </button>
+        )}
         {canRest && (
           <button type="button" onClick={onRest} disabled={busy} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip disabled:opacity-40">
             Take a rest day

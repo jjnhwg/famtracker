@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type { HabitKey, PresetKey } from "../api";
-import { CUSTOM_UNITS, HABITS, TARGETS, amountText, api, customTargets, habitLabel, habitsOf, isPreset } from "../api";
-import { AppearancePicker } from "../components/AppearancePicker";
+import type { HabitKey } from "../api";
+import { HABITS, TARGETS, YES_NO, amountText, api, customTargets, habitLabel, habitsOf, isPreset } from "../api";
 import { HabitIcon } from "../components/Habit";
 import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, inputCls, primaryBtn } from "../components/Layout";
@@ -10,11 +9,8 @@ import { Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
 import { useSummary } from "../useSummary";
 
-const BLURB: Record<PresetKey, string> = {
-  walk: "Minutes on your feet",
-  reading: "Pages of anything",
-  water: "Glasses through the day",
-};
+/** Tap-to-pick units for a habit you make; anything else can be typed. */
+const UNIT_CHIPS = ["minutes", "pages", "reps"];
 
 /** Same cleanup the API does, so "  Walk " is the built-in walk and the preview matches what's saved. */
 function normalizeName(raw: string): string {
@@ -24,7 +20,9 @@ function normalizeName(raw: string): string {
 
 /**
  * Pick (or change) a daily habit: what, and how much each day. Saved as a GOAL_CHANGED event.
- * Besides the three built-ins, you can make your own: a name ("Stretch") and a unit ("minutes").
+ * The list shows only the habits this person already has; anything new is made with "Create your own".
+ * A habit you make yourself is yes/no ("Wake up early") unless you give it a unit ("Stretch" in minutes),
+ * which adds a daily amount.
  */
 export default function HabitSetup() {
   const session = useSession();
@@ -36,9 +34,9 @@ export default function HabitSetup() {
   const [habit, setHabit] = useState<HabitKey | null>(null);
   const [target, setTarget] = useState<number | null>(null);
   const [custom, setCustom] = useState("");
-  const [creating, setCreating] = useState(false); // making a new habit of your own
+  const [wantsNew, setCreating] = useState(false); // making a new habit of your own
   const [newName, setNewName] = useState("");
-  const [newUnit, setNewUnit] = useState("minutes");
+  const [newUnit, setNewUnit] = useState(""); // optional: blank means a yes/no habit
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -50,19 +48,21 @@ export default function HabitSetup() {
   const subject = summary.members.find((m) => m.userId === forId) ?? summary.members.find((m) => m.userId === me.userId)!;
   const mine = subject.userId === me.userId;
   const current = habitsOf(subject);
+  const creating = wantsNew || current.length === 0; // nothing to pick yet, so go straight to creating one
   const typedName = normalizeName(newName);
-  const key: HabitKey = creating ? typedName : (habit ?? current[0]?.key ?? "walk");
+  const key: HabitKey = creating ? typedName : (habit ?? current[0].key);
   const existing = current.find((h) => h.key === key);
-  const unitClean = newUnit.trim().toLowerCase();
-  const unit = isPreset(key) ? HABITS.find((h) => h.key === key)!.unit : creating && !existing ? unitClean : (existing?.unit ?? "times");
+  const unitClean = newUnit.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  const unit = isPreset(key) ? HABITS.find((h) => h.key === key)!.unit : existing ? (existing.unit ?? "times") : unitClean || YES_NO;
+  const yesNo = unit === YES_NO; // nothing to count, so no amount to pick
   const targets = isPreset(key) ? TARGETS[key] : customTargets(unit);
   const customN = parseInt(custom, 10);
-  const amount = custom ? (customN > 0 && customN <= 1440 ? customN : null) : (target ?? existing?.target ?? targets[1]);
+  const amount = yesNo ? 1 : custom ? (customN > 0 && customN <= 1440 ? customN : null) : (target ?? existing?.target ?? targets[1]);
   const nameError = creating && typedName.length > 40 ? "Keep the name under 40 characters" : null;
-  const unitError = creating && !isPreset(key) && !existing && (!unitClean || unitClean.length > 20) ? "Pick a unit, like minutes or times" : null;
-  const ready = !!amount && !!key && !nameError && !unitError;
+  const nothingToChange = yesNo && !!existing; // a yes/no habit they already have: no amount to change
+  const unitError = creating && unitClean.length > 20 ? "Keep the unit under 20 characters" : null;
+  const ready = !!amount && !!key && !nameError && !unitError && !nothingToChange;
   const back = forId ? `${p.checkin}?for=${forId}` : p.checkin;
-  const customHabits = current.filter((h) => !isPreset(h.key));
 
   function pick(k: HabitKey) {
     setCreating(false);
@@ -104,10 +104,9 @@ export default function HabitSetup() {
 
           <fieldset className="flex flex-col gap-2.5">
             <legend className="mb-2.5 text-sm font-semibold">The habit</legend>
-            {[...HABITS.map((h) => ({ key: h.key as HabitKey, label: h.label, blurb: BLURB[h.key] })),
-              ...customHabits.map((h) => ({ key: h.key, label: h.key, blurb: "Your own habit" }))].map((h) => {
+            {current.map((h) => {
               const on = !creating && h.key === key;
-              const has = current.find((c) => c.key === h.key);
+              const label = HABITS.find((b) => b.key === h.key)?.label ?? h.key;
               return (
                 <button
                   key={h.key}
@@ -120,8 +119,8 @@ export default function HabitSetup() {
                     <HabitIcon habit={h.key} size={22} />
                   </span>
                   <span className="flex-grow">
-                    <span className={`block text-base ${on ? "font-bold" : "font-semibold"}`}>{h.label}</span>
-                    <span className="block text-[13px] text-muted">{has ? `Now: ${habitLabel(has).toLowerCase()} a day` : h.blurb}</span>
+                    <span className={`block text-base ${on ? "font-bold" : "font-semibold"}`}>{label}</span>
+                    <span className="block text-[13px] text-muted">Now: {habitLabel(h).toLowerCase()} a day</span>
                   </span>
                   {on && <CheckIcon size={20} className="shrink-0" />}
                 </button>
@@ -154,20 +153,22 @@ export default function HabitSetup() {
                   <span className="text-sm font-semibold">What’s the habit?</span>
                   <input
                     className={`${inputCls} h-11 text-[15px]`}
-                    placeholder="e.g. Stretch"
+                    placeholder="e.g. Wake up early"
                     maxLength={60}
                     autoFocus
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                   />
-                  <span className="text-[12px] text-muted">Start with a verb, so it reads “Did you stretch 10 minutes today?”</span>
+                  <span className="text-[12px] text-muted">Start with a verb, so it reads “Did you wake up early today?”</span>
                   {nameError && <span className="text-[13px] font-medium text-ember">{nameError}</span>}
                 </label>
                 {!isPreset(key) && !existing && (
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-sm font-semibold">Counted in</span>
+                    <span className="text-sm font-semibold">
+                      Unit <span className="font-normal text-muted">(optional)</span>
+                    </span>
                     <div className="flex flex-wrap gap-2" role="group" aria-label="Unit">
-                      {CUSTOM_UNITS.map((u) => {
+                      {UNIT_CHIPS.map((u) => {
                         const on = unitClean === u;
                         return (
                           <button
@@ -175,8 +176,9 @@ export default function HabitSetup() {
                             type="button"
                             aria-pressed={on}
                             onClick={() => {
-                              setNewUnit(u);
+                              setNewUnit(on ? "" : u); // tap again to go back to yes/no
                               setTarget(null);
+                              setCustom("");
                             }}
                             className={`min-h-10 rounded-full border px-4 text-[14px] ${on ? "border-done bg-done font-semibold text-on-done" : "border-field bg-surface font-medium"}`}
                           >
@@ -187,23 +189,26 @@ export default function HabitSetup() {
                     </div>
                     <input
                       className={`${inputCls} h-11 text-[15px]`}
-                      placeholder="Or your own unit (e.g. laps)"
-                      maxLength={20}
-                      value={CUSTOM_UNITS.includes(unitClean) ? "" : newUnit}
+                      placeholder="Or type your own (e.g. laps)"
+                      maxLength={30}
+                      value={UNIT_CHIPS.includes(unitClean) ? "" : newUnit}
                       onChange={(e) => {
                         setNewUnit(e.target.value);
                         setTarget(null);
+                        setCustom("");
                       }}
-                      aria-label="Custom unit"
+                      aria-label="Your own unit"
                     />
+                    <span className="text-[12px] text-muted">Leave it blank if you just do it or don’t, like waking up early.</span>
                     {unitError && <span className="text-[13px] font-medium text-ember">{unitError}</span>}
                   </div>
                 )}
-                {existing && <p className="text-[13px] text-muted">{mine ? "You already have" : `${subject.name} already has`} this one, so saving changes its daily amount.</p>}
+                {existing && <p className="text-[13px] text-muted">{mine ? "You already have" : `${subject.name} already has`} this one{yesNo ? "." : ", so saving changes its daily amount."}</p>}
               </div>
             )}
           </fieldset>
 
+          {!yesNo && (
           <fieldset className="flex flex-col gap-2.5">
             <legend className="mb-2.5 text-sm font-semibold">How much each day?</legend>
             <div className="grid grid-cols-4 gap-2">
@@ -236,6 +241,7 @@ export default function HabitSetup() {
               aria-label={`Daily amount in ${unit}`}
             />
           </fieldset>
+          )}
         </div>
 
         <aside className="flex flex-col gap-4">
@@ -256,16 +262,10 @@ export default function HabitSetup() {
 
           {saveError && <ErrorBox message={saveError} />}
           <button type="button" onClick={save} disabled={busy || !ready} className={primaryBtn}>
-            {busy ? "Saving…" : existing ? `Change to ${amount ? amountText(key, amount, unit) : "…"} a day` : "Save habit"}
+            {busy ? "Saving…" : nothingToChange ? "Already one of your habits" : existing ? `Change to ${amount ? amountText(key, amount, unit) : "…"} a day` : "Save habit"}
           </button>
           {current.length > 0 && !existing && (
             <p className="text-center text-[13px] text-muted">This adds a second habit. {mine ? "You" : subject.name} can check in to either one.</p>
-          )}
-
-          {mine && (
-            <div className="mt-4">
-              <AppearancePicker />
-            </div>
           )}
         </aside>
       </div>

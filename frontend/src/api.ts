@@ -192,8 +192,15 @@ function quickAmounts(unit: string, target?: number): number[] {
   return out.length >= 2 ? out : customTargets(unit);
 }
 
-/** Units offered when making your own habit. */
-export const CUSTOM_UNITS = ["minutes", "times", "reps", "pages"];
+/**
+ * Unit for a yes/no habit ("Wake up early"): no amount, you either did it or not.
+ * Saved as a goal of 1 with this unit, and each check-in logs 1.
+ */
+export const YES_NO = "done";
+
+export function isYesNo(h: { key: HabitKey; unit?: string }): boolean {
+  return !isPreset(h.key) && h.unit === YES_NO;
+}
 
 /** Daily targets offered for a custom habit, by unit. */
 export function customTargets(unit: string): number[] {
@@ -235,6 +242,7 @@ export function amountText(key: HabitKey, n: number, unit?: string): string {
     return `${n} ${n === 1 ? w.one : w.many}`;
   }
   const u = unit || "times";
+  if (u === YES_NO) return "";
   if (n === 1) {
     if (u === "times") return "once";
     if (u.endsWith("s") && !u.endsWith("ss")) return `1 ${u.slice(0, -1)}`;
@@ -247,18 +255,19 @@ const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 /** "Walk 20 minutes" · "Stretch 10 minutes" */
 export function habitLabel(h: UserHabit): string {
   const verb = isPreset(h.key) ? WORDS[h.key].Verb : h.key;
-  return `${verb} ${amountText(h.key, h.target, h.unit)}`;
+  return `${verb} ${amountText(h.key, h.target, h.unit)}`.trim();
 }
 
 /** "Did you walk 20 minutes today?" / "Did Mom stretch 10 minutes today?" */
 export function habitQuestion(h: UserHabit, who: string): string {
   const verb = isPreset(h.key) ? WORDS[h.key].verb : lower(h.key);
-  return `Did ${who} ${verb} ${amountText(h.key, h.target, h.unit)} today?`;
+  return `Did ${who} ${`${verb} ${amountText(h.key, h.target, h.unit)}`.trim()} today?`;
 }
 
 /** "Mom walked 20 minutes" · "Mom logged stretch: 10 minutes" */
 export function habitPast(key: HabitKey, n: number, who: string, unit?: string): string {
   if (isPreset(key)) return `${who} ${WORDS[key].past} ${amountText(key, n)}`;
+  if (unit === YES_NO) return `${who} checked off ${lower(key)}`;
   return `${who} logged ${lower(key)}: ${amountText(key, n, unit)}`;
 }
 

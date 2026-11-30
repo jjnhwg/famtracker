@@ -3,9 +3,9 @@ import { Link } from "react-router-dom";
 import type { MemberSummary } from "../api";
 import { habitLabel, habitsOf, lastSevenDays } from "../api";
 import { WeekDots } from "../components/Habit";
-import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
+import { BackIcon, CheckIcon, FlameIcon, PlusIcon, TrophyIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, primaryBtn } from "../components/Layout";
-import { Shell } from "../components/Shell";
+import { SettingsButton, Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
 import { useLinks, useSummary } from "../useSummary";
 
@@ -47,11 +47,17 @@ export default function Circle() {
             )}
             <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted">{me.familyName}</div>
           </div>
-          {owner && (
-            <Link to={p.invite} aria-label="Invite someone" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
-              <PlusIcon />
+          <div className="flex items-center gap-1">
+            <Link to={p.leaderboard} aria-label="Leaderboard" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
+              <TrophyIcon />
             </Link>
-          )}
+            {owner && (
+              <Link to={p.invite} aria-label="Invite someone" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
+                <PlusIcon />
+              </Link>
+            )}
+            <SettingsButton />
+          </div>
         </div>
         <div className="flex flex-col gap-3.5 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between lg:gap-4">
           <div className="flex items-end justify-between lg:block">

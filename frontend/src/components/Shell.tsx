@@ -1,11 +1,20 @@
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { api } from "../api";
+import { Link } from "react-router-dom";
 import { paths, useSession } from "../session";
-import { CircleCheckIcon, PlusIcon, SparkIcon, UsersIcon } from "./Icons";
+import { CircleCheckIcon, GearIcon, PlusIcon, SparkIcon, TrophyIcon, UsersIcon } from "./Icons";
 import { Avatar } from "./Layout";
 
-type Tab = "circle" | "checkin" | "habit" | "invite";
+type Tab = "circle" | "leaderboard" | "checkin" | "habit" | "invite" | "settings";
+
+/** Phone headers' way into Settings: your avatar, top right. */
+export function SettingsButton() {
+  const session = useSession();
+  return (
+    <Link to={paths(session).settings} aria-label="Profile and settings" className="flex h-11 w-11 items-center justify-center rounded-full active:bg-chip">
+      <Avatar name={session.me.name} size="sm" dark />
+    </Link>
+  );
+}
 
 /**
  * Phone: the page alone, full width like the phone boards.
@@ -13,22 +22,17 @@ type Tab = "circle" | "checkin" | "habit" | "invite";
  */
 export function Shell({ active, children }: { active: Tab; children: ReactNode }) {
   const session = useSession();
-  const { me, base } = session;
+  const { me } = session;
   const p = paths(session);
-  const navigate = useNavigate();
   const owner = me.role === "owner";
 
   const items: { tab: Tab; to: string; label: string; icon: ReactNode }[] = [
     { tab: "circle", to: p.circle, label: "Everyone today", icon: <UsersIcon /> },
+    { tab: "leaderboard", to: p.leaderboard, label: "Leaderboard", icon: <TrophyIcon /> },
     { tab: "checkin", to: p.checkin, label: "My check-in", icon: <CircleCheckIcon /> },
     { tab: "habit", to: p.habit, label: "My habit", icon: <SparkIcon /> },
     ...(owner ? [{ tab: "invite" as Tab, to: p.invite, label: "Invite someone", icon: <PlusIcon size={18} /> }] : []),
   ];
-
-  async function signOut() {
-    await api.logout();
-    navigate("/login", { replace: true });
-  }
 
   return (
     <div className="mx-auto min-h-dvh lg:flex lg:max-w-[1280px]">
@@ -53,20 +57,18 @@ export function Shell({ active, children }: { active: Tab; children: ReactNode }
             );
           })}
         </div>
-        <div className="mt-auto flex flex-col gap-2">
-          <div className="flex items-center gap-2.5 rounded-[14px] border border-line bg-surface p-3">
-            <Avatar name={me.name} size="sm" dark />
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold">{me.name}</div>
-              <div className="text-[12px] text-muted">{owner ? "Organizer" : "Member"}</div>
-            </div>
+        <Link
+          to={p.settings}
+          aria-current={active === "settings" ? "page" : undefined}
+          className={`mt-auto flex items-center gap-2.5 rounded-[14px] border bg-surface p-3 hover:bg-chip ${active === "settings" ? "border-ink" : "border-line"}`}
+        >
+          <Avatar name={me.name} size="sm" dark />
+          <div className="min-w-0 flex-grow">
+            <div className="truncate text-sm font-semibold">{me.name}</div>
+            <div className="text-[12px] text-muted">{owner ? "Organizer" : "Member"} · Settings</div>
           </div>
-          {owner && !base && (
-            <button onClick={signOut} className="self-start rounded-lg px-3 py-2 text-sm text-muted hover:bg-chip">
-              Sign out
-            </button>
-          )}
-        </div>
+          <GearIcon className="shrink-0 text-muted" />
+        </Link>
       </nav>
       <main className="mx-auto flex min-h-dvh w-full min-w-0 max-w-[430px] flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)] lg:max-w-none lg:flex-1 lg:px-10 lg:pb-12 lg:pt-9">
         {children}
