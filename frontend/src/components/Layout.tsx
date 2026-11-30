@@ -42,14 +42,22 @@ export function Screen({ children, className = "" }: { children: ReactNode; clas
 }
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`rounded-[18px] border border-line bg-white p-4 ${className}`}>{children}</section>;
+  return <section className={`rounded-[18px] border border-line bg-surface p-4 ${className}`}>{children}</section>;
+}
+
+// Each person gets one of the theme's five avatar colors, picked from their name so it never changes.
+const AVATAR_BG = ["bg-avatar-1", "bg-avatar-2", "bg-avatar-3", "bg-avatar-4", "bg-avatar-5"];
+function avatarBg(name: string): string {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return AVATAR_BG[h % AVATAR_BG.length];
 }
 
 export function Avatar({ name, size = "md", dark = false }: { name: string; size?: "sm" | "md" | "lg" | "xl"; dark?: boolean }) {
   const s = { sm: "h-8 w-8 text-sm", md: "h-10 w-10 text-base", lg: "h-11 w-11 text-base", xl: "h-[72px] w-[72px] font-display text-[30px]" }[size];
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${s} ${dark ? "bg-ink text-white" : "bg-chip"}`}
+      className={`flex shrink-0 items-center justify-center rounded-full font-bold ${s} ${dark ? "bg-done text-on-done" : `${avatarBg(name)} text-ink`}`}
       aria-hidden="true"
     >
       {initial(name)}
@@ -83,8 +91,8 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
 }
 
 export const inputCls =
-  "h-[52px] w-full rounded-[14px] border border-field bg-white px-4 text-[17px] text-ink placeholder:text-[#8A857B] focus:border-ink focus:outline-none";
+  "h-[52px] w-full rounded-[14px] border border-field bg-surface px-4 text-[17px] text-ink placeholder:text-faint focus:border-ink focus:outline-none";
 export const primaryBtn =
-  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-ink px-5 text-base font-semibold text-white active:bg-black disabled:opacity-50";
+  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-done px-5 text-base font-semibold text-on-done active:opacity-90 disabled:opacity-50";
 export const secondaryBtn =
-  "flex h-[52px] items-center justify-center gap-2 rounded-[14px] border border-field bg-white px-4 text-[15px] font-semibold text-ink active:bg-chip disabled:opacity-50";
+  "flex h-[52px] items-center justify-center gap-2 rounded-[14px] border border-field bg-surface px-4 text-[15px] font-semibold text-ink active:bg-chip disabled:opacity-50";

@@ -1,103 +1,66 @@
-// Thin client for the FastAPI backend. Everything is under /api on the same
-// origin (Vite proxy in dev, CloudFront behavior in prod), so cookies just work.
+// Thin client for the Check-In API (services/checkin-api). Everything goes
+// through /api on the same origin (see vite.config.ts), so cookies just work.
+//
+// Writes (check-in, rest day, goal) are NOT saved by the API itself: it
+// publishes an event to Kafka and answers 202 with where the event landed.
+// The consumer services update Postgres a moment later, which is why the UI
+// re-reads the summary shortly after each write.
 
-export type Role = "owner" | "member" | "viewer";
-export type Frequency = "daily" | "weekly";
-export type CheckInStatus = "done" | "missed" | "excused";
-export type DayStatus = CheckInStatus | "pending" | "future" | "before_start" | "none";
+export type HabitKey = "walk" | "reading" | "water";
+export type Role = "owner" | "member";
+
+export const HABITS: { key: HabitKey; label: string; unit: string; verb: string; amounts: number[] }[] = [
+  { key: "walk", label: "Walk", unit: "minutes", verb: "walked", amounts: [10, 20, 30, 45] },
+  { key: "reading", label: "Reading", unit: "pages", verb: "read", amounts: [5, 10, 20, 30] },
+  { key: "water", label: "Water", unit: "glasses", verb: "drank", amounts: [1, 2, 3, 4] },
+];
 
 export interface Me {
-  kind: Role;
-  user_id: number;
+  userId: string;
   name: string;
-  family_id: number | null;
-  member_token: string | null;
+  role: Role;
+  familyId: string;
+  familyName: string;
 }
 
 export interface Member {
-  id: number;
+  userId: string;
   name: string;
   role: Role;
   timezone: string;
-  phone: string | null;
-  link: string | null;
-}
-
-export interface RecentDay {
-  date: string;
-  status: DayStatus;
-}
-
-export interface Habit {
-  id: number;
-  family_id: number;
-  title: string;
-  assigned_user_id: number;
-  assigned_name: string;
-  timezone: string;
-  frequency: Frequency;
-  times_per_week: number | null;
-  target_minutes: number | null;
-  start_date: string;
-  grace_hours: number;
-  active: boolean;
-  streak: { current: number; best: number; unit: "days" | "weeks" };
-  today: {
-    date: string;
-    status: DayStatus;
-    minutes: number | null;
-    checkin_id: number | null;
-    created_by: number | null;
-    can_log_yesterday: boolean;
-    week_done: number | null;
-    week_required: number | null;
-  };
-  recent: RecentDay[]; // last 7 days, oldest first, ending today
-}
-
-export interface FeedItem {
-  checkin_id: number;
-  habit_id: number;
-  habit_title: string;
-  user_name: string;
-  date: string;
-  status: CheckInStatus;
-  minutes: number | null;
-  note: string | null;
-  text: string;
-  created_at: string;
+  link?: string; // only the organizer sees links
 }
 
 export interface Family {
-  id: number;
+  familyId: string;
   name: string;
   you: Me;
   members: Member[];
-  habits: Habit[];
-  feed: FeedItem[];
 }
 
-export interface CheckIn {
-  id: number;
-  habit_id: number;
-  date: string;
-  status: CheckInStatus;
-  minutes: number | null;
-  note: string | null;
+export interface MemberSummary {
+  userId: string;
+  name: string;
+  role: Role;
+  streak: { current: number; best: number; lastDate: string | null };
+  today: "done" | "rest" | "pending";
+  week: Partial<Record<HabitKey, number>>;
+  goals: Partial<Record<HabitKey, number>>;
 }
 
-export interface CheckInResult {
-  checkin: CheckIn;
-  habit: Habit;
-  message: string;
+export interface Summary {
+  familyId: string;
+  today: string;
+  weekOf: string;
+  members: MemberSummary[];
 }
 
-export interface Progress {
-  habit: Habit;
-  month: string;
-  days: { date: string; status: DayStatus; minutes: number | null; checkin_id: number | null }[];
-  weekly_minutes: { week_start: string; minutes: number }[];
-  done_this_month: number;
+/** The API's 202 receipt: the event is safely in Kafka at this partition/offset. */
+export interface Published {
+  eventId: string;
+  type: "HABIT_CHECKED_IN" | "HABIT_SKIPPED" | "GOAL_CHANGED";
+  partition: number;
+  offset: number;
 }
 
 export class ApiError extends Error {
@@ -106,8 +69,8 @@ export class ApiError extends Error {
   }
 }
 
-// Set while viewing a member's private-link pages, so requests identify as
-// that member even if this browser also has an owner session.
+// Set while on a member's private link (/m/<token>), so requests identify as
+// that member even if this browser also has an organizer session.
 let memberToken: string | null = null;
 export function setMemberToken(token: string | null) {
   memberToken = token;
@@ -124,61 +87,78 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    let msg = "Something went wrong. Please try again.";
+    let msg = res.status >= 500 ? "The server is having trouble. Try again in a moment." : "Something went wrong. Please try again.";
     try {
       const data = await res.json();
       if (typeof data.detail === "string") msg = data.detail;
       else if (Array.isArray(data.detail) && data.detail[0]?.msg) msg = data.detail[0].msg.replace(/^Value error, /, "");
     } catch {
-      /* not JSON */
+      /* not JSON (e.g. the proxy couldn't reach the API) */
     }
     throw new ApiError(res.status, msg);
   }
   return res.json() as Promise<T>;
 }
 
+/**
+ * Publish an event, retrying on network errors and 5xx with the SAME eventId.
+ * If a reply is lost after Kafka already has the event, the retry carries the
+ * same id and the consumers' duplicate check skips it: no double counting.
+ */
+async function publish(path: string, body: Record<string, unknown>): Promise<Published> {
+  const withId = { ...body, eventId: newEventId() };
+  let last: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await request<Published>("POST", path, withId);
+    } catch (e) {
+      last = e;
+      if (e instanceof ApiError && e.status < 500) throw e; // our mistake: retrying won't help
+      await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+    }
+  }
+  throw last;
+}
+
+/** UUID v4. crypto.randomUUID only exists on https/localhost; phones on Wi-Fi use plain http. */
+function newEventId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 export const api = {
-  me: () => request<Me | null>("GET", "/me"),
-  // Members never sign in: their private link is the login.
-  // Organizers sign in through Supabase (it sends the email); this trades its token for our session cookie.
-  supabaseSignIn: (access_token: string, timezone: string) => request<Me>("POST", "/auth/supabase", { access_token, timezone }),
-  createFamily: (b: { name: string; your_name: string; timezone: string }) => request<Family>("POST", "/families", b),
+  // ---- accounts
+  me: async (): Promise<Me | null> => {
+    try {
+      return await request<Me>("GET", "/me");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return null;
+      throw e;
+    }
+  },
+  signup: (b: { name: string; email: string; password: string; familyName: string; timezone: string }) =>
+    request<Me>("POST", "/auth/signup", b),
+  login: (b: { email: string; password: string }) => request<Me>("POST", "/auth/login", b),
   logout: () => request<{ ok: true }>("POST", "/auth/logout"),
+  openLink: (token: string) => request<Me>("GET", `/m/${encodeURIComponent(token)}`),
 
-  openLink: (token: string) => request<Family>("GET", `/m/${encodeURIComponent(token)}`),
-  family: (id: number) => request<Family>("GET", `/families/${id}`),
-  addMember: (familyId: number, b: { name: string; role: "member" | "viewer"; timezone?: string }) =>
-    request<{ member: Member; link: string }>("POST", `/families/${familyId}/members`, b),
-  updateMember: (id: number, b: Partial<Pick<Member, "name" | "timezone" | "phone">>) =>
-    request<Member>("PATCH", `/members/${id}`, b),
-  resetLink: (id: number) => request<{ member: Member; link: string }>("POST", `/members/${id}/reset-link`),
+  family: (id: string) => request<Family>("GET", `/families/${id}`),
+  addMember: (familyId: string, b: { name: string; timezone?: string }) =>
+    request<Member & { link: string }>("POST", `/families/${familyId}/members`, b),
+  resetLink: (userId: string) => request<{ userId: string; name: string; link: string }>("POST", `/members/${userId}/reset-link`),
 
-  createHabit: (
-    familyId: number,
-    b: {
-      title: string;
-      assigned_user_id: number;
-      frequency: Frequency;
-      times_per_week?: number | null;
-      target_minutes?: number | null;
-      start_date?: string;
-      grace_hours: number;
-    },
-  ) => request<Habit>("POST", `/families/${familyId}/habits`, b),
-  habit: (id: number) => request<Habit>("GET", `/habits/${id}`),
-  updateHabit: (id: number, b: Partial<Pick<Habit, "title" | "target_minutes" | "grace_hours" | "active">>) =>
-    request<Habit>("PATCH", `/habits/${id}`, b),
-  progress: (id: number, month?: string) =>
-    request<Progress>("GET", `/habits/${id}/progress${month ? `?month=${month}` : ""}`),
+  // ---- read side (what the consumers saved)
+  summary: (familyId: string) => request<Summary>("GET", `/families/${familyId}/summary`),
 
-  checkIn: (habitId: number, b: { date?: string; status?: CheckInStatus; minutes?: number | null } = {}) =>
-    request<CheckInResult>("POST", `/habits/${habitId}/checkins`, b),
-  editCheckIn: (id: number, b: { status?: CheckInStatus; minutes?: number | null }) =>
-    request<CheckIn>("PATCH", `/checkins/${id}`, b),
-  deleteCheckIn: (id: number) => request<{ ok: true }>("DELETE", `/checkins/${id}`),
+  // ---- write side (→ Kafka)
+  checkIn: (habit: HabitKey, amount: number, userId?: string) => publish("/checkins", { habit, amount, userId }),
+  skip: (habit: HabitKey, userId?: string) => publish("/skips", { habit, userId }),
+  setGoal: (habit: HabitKey, dailyTarget: number, userId?: string) => publish("/goals", { habit, dailyTarget, userId }),
 };
-
-// ---------------------------------------------------------------- utils ----
 
 export function browserTimezone(): string {
   try {
@@ -188,40 +168,6 @@ export function browserTimezone(): string {
   }
 }
 
-export function parseDate(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
-export function addDays(iso: string, n: number): string {
-  const d = parseDate(iso);
-  d.setDate(d.getDate() + n);
-  return toIso(d);
-}
-
-export function toIso(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-export function dayLabel(iso: string, todayIso: string): string {
-  if (iso === todayIso) return "Today";
-  if (iso === addDays(todayIso, -1)) return "Yesterday";
-  return parseDate(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-}
-
-export function streakText(h: Habit): string {
-  const n = h.streak.current;
-  if (h.streak.unit === "weeks") return n === 1 ? "1 week in a row" : `${n} weeks in a row`;
-  return n === 1 ? "1 day in a row" : `${n} days in a row`;
-}
-
-/** "Walk 20 minutes" → "Did you walk 20 minutes today?" */
-export function checkInQuestion(title: string): string {
-  const t = title.trim();
-  const lower = /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
-  return `Did you ${lower} today?`;
-}
-
-export function scheduleText(h: Pick<Habit, "frequency" | "times_per_week">): string {
-  return h.frequency === "daily" ? "Every day" : `${h.times_per_week}× a week`;
+export function habitInfo(key: HabitKey) {
+  return HABITS.find((h) => h.key === key)!;
 }
