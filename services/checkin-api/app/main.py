@@ -12,7 +12,7 @@ Endpoints:
   routers/auth      POST /auth/signup | /auth/login | /auth/logout, GET /me, GET /m/{token}
   routers/families  GET /families/{id}, POST /families/{id}/members, POST /members/{id}/reset-link
   routers/events    POST /checkins | /skips | /goals         → publish to habit-events → 202
-  routers/stats     GET /streaks/{userId}, GET /families/{familyId}/leaderboard
+  routers/stats     GET /streaks/{userId}, GET /families/{familyId}/leaderboard | /summary
 """
 
 from contextlib import asynccontextmanager

@@ -17,3 +17,8 @@ def get_streak(user_id: str, c: Caller = Depends(current_caller)) -> dict:
 @router.get("/families/{family_id}/leaderboard")
 def leaderboard(family_id: str, habit: Habit = "walk", c: Caller = Depends(current_caller)) -> dict:
     return stats.leaderboard(c, family_id, habit)
+
+
+@router.get("/families/{family_id}/summary")
+def summary(family_id: str, c: Caller = Depends(current_caller)) -> dict:
+    return stats.summary(c, family_id)
