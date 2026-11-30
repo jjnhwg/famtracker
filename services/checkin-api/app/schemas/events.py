@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.schemas.common import Habit
+from app.schemas.common import Habit, Unit
 
 
 class ClientEvent(BaseModel):
@@ -18,6 +18,7 @@ class ClientEvent(BaseModel):
 class CheckInRequest(ClientEvent):
     habit: Habit
     amount: int = Field(gt=0, le=1440)
+    unit: Unit = None  # custom habits only (built-ins have a fixed unit)
     userId: str | None = None  # organizer only: log for a family member
 
 
@@ -31,6 +32,7 @@ class SkipRequest(ClientEvent):
 class GoalRequest(ClientEvent):
     habit: Habit
     dailyTarget: int = Field(gt=0, le=1440)
+    unit: Unit = None  # custom habits only, e.g. "minutes", "times"
     userId: str | None = None
 
 

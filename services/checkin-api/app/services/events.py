@@ -8,13 +8,14 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import psycopg
 from fastapi import HTTPException
 
 from app import kafka
 from app.core.config import DEFAULT_TZ, TOPIC
 from app.db import connect
 from app.dependencies import Caller
-from app.schemas.common import UNITS
+from app.schemas.common import unit_for
 from app.schemas.events import CheckInRequest, ClientEvent, GoalRequest, Published, SkipRequest
 
 
@@ -56,9 +57,24 @@ def publish(event_type: str, c: Caller, req: ClientEvent, user_id: str | None, f
     return Published(eventId=event["eventId"], type=event_type, partition=msg.partition(), offset=msg.offset())
 
 
+def _unit(c: Caller, req: CheckInRequest | GoalRequest) -> str:
+    """A check-in for a custom habit without a unit reuses the one its goal was saved with."""
+    if isinstance(req, CheckInRequest) and req.unit is None:
+        uid = req.userId or c.user_id
+        try:
+            with connect() as conn:
+                row = conn.execute("SELECT unit FROM goals WHERE family_id = %s AND user_id = %s AND habit = %s",
+                                   (c.family_id, uid, req.habit)).fetchone()
+        except psycopg.errors.UndefinedTable:
+            row = None
+        if row:
+            return unit_for(req.habit, row[0])
+    return unit_for(req.habit, req.unit)
+
+
 def check_in(c: Caller, req: CheckInRequest) -> Published:
     return publish("HABIT_CHECKED_IN", c, req, req.userId,
-                   {"habit": req.habit, "amount": req.amount, "unit": UNITS[req.habit]})
+                   {"habit": req.habit, "amount": req.amount, "unit": _unit(c, req)})
 
 
 def skip(c: Caller, req: SkipRequest) -> Published:
@@ -74,4 +90,4 @@ def skip(c: Caller, req: SkipRequest) -> Published:
 
 def change_goal(c: Caller, req: GoalRequest) -> Published:
     return publish("GOAL_CHANGED", c, req, req.userId,
-                   {"habit": req.habit, "dailyTarget": req.dailyTarget, "unit": UNITS[req.habit]})
+                   {"habit": req.habit, "dailyTarget": req.dailyTarget, "unit": _unit(c, req)})

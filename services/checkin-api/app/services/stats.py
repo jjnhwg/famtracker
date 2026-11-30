@@ -90,7 +90,7 @@ def summary(c: Caller, family_id: str) -> dict:
         try:
             totals = conn.execute("SELECT user_id, habit, total FROM weekly_totals WHERE family_id = %s "
                                   "AND week_start = %s", (family_id, monday)).fetchall()
-            goals = conn.execute("SELECT user_id, habit, daily_target FROM goals WHERE family_id = %s",
+            goals = conn.execute("SELECT user_id, habit, daily_target, unit FROM goals WHERE family_id = %s",
                                  (family_id,)).fetchall()
         except psycopg.errors.UndefinedTable:
             conn.rollback()
@@ -108,6 +108,7 @@ def summary(c: Caller, family_id: str) -> dict:
         out.append({
             "userId": uid, "name": name, "role": role, "streak": streak, "today": status,
             "week": {h: t for u, h, t in totals if u == uid},
-            "goals": {h: g for u, h, g in goals if u == uid},
+            "goals": {h: g for u, h, g, _ in goals if u == uid},
+            "units": {h: unit for u, h, _, unit in goals if u == uid},
         })
     return {"familyId": family_id, "today": today.isoformat(), "weekOf": monday.isoformat(), "members": out}
