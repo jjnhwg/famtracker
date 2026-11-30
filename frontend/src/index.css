@@ -2,6 +2,75 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * The three looks from the "Appearance" design (Your picks · teal, blossom, black + white).
+ * RGB channels so Tailwind opacity modifiers (bg-done/10) keep working.
+ * Black + white is the default; src/theme.ts sets data-theme on <html> for the others.
+ */
+:root {
+  --font-head: "Space Grotesk";
+  --paper: 245 245 245; /* #F5F5F5 */
+  --surface: 255 255 255;
+  --ink: 17 17 17; /* #111111 */
+  --muted: 85 85 85; /* #555555 */
+  --faint: 85 85 85;
+  --line: 226 226 226; /* #E2E2E2 */
+  --well: 226 226 226;
+  --field: 200 200 200; /* #C8C8C8 */
+  --ring: 200 200 200;
+  --chip: 237 237 237; /* #EDEDED */
+  --done: 17 17 17; /* #111111 */
+  --on-done: 255 255 255;
+  --ember: 17 17 17; /* #111111 */
+  --avatar-1: 230 230 230; /* #E6E6E6 */
+  --avatar-2: 217 217 217; /* #D9D9D9 */
+  --avatar-3: 239 239 239; /* #EFEFEF */
+  --avatar-4: 222 222 222; /* #DEDEDE */
+  --avatar-5: 233 233 233; /* #E9E9E9 */
+}
+:root[data-theme="teal"] {
+  --font-head: "Nunito";
+  --paper: 236 248 248; /* #ECF8F8 */
+  --surface: 255 255 255;
+  --ink: 14 43 43; /* #0E2B2B */
+  --muted: 69 99 99; /* #456363 */
+  --faint: 69 99 99;
+  --line: 200 230 230; /* #C8E6E6 */
+  --well: 200 230 230;
+  --field: 178 214 214; /* #B2D6D6 */
+  --ring: 178 214 214;
+  --chip: 211 238 241; /* #D3EEF1 */
+  --done: 11 114 133; /* #0B7285 */
+  --on-done: 255 255 255;
+  --ember: 194 65 12; /* #C2410C */
+  --avatar-1: 153 233 242; /* #99E9F2 */
+  --avatar-2: 255 216 168; /* #FFD8A8 */
+  --avatar-3: 238 190 250; /* #EEBEFA */
+  --avatar-4: 178 242 187; /* #B2F2BB */
+  --avatar-5: 255 236 153; /* #FFEC99 */
+}
+:root[data-theme="blossom"] {
+  --font-head: "Nunito";
+  --paper: 255 245 248; /* #FFF5F8 */
+  --surface: 255 255 255;
+  --ink: 58 22 38; /* #3A1626 */
+  --muted: 111 72 89; /* #6F4859 */
+  --faint: 111 72 89;
+  --line: 246 211 223; /* #F6D3DF */
+  --well: 246 211 223;
+  --field: 235 192 208; /* #EBC0D0 */
+  --ring: 235 192 208;
+  --chip: 252 228 236; /* #FCE4EC */
+  --done: 194 37 92; /* #C2255C */
+  --on-done: 255 255 255;
+  --ember: 24 100 171; /* #1864AB */
+  --avatar-1: 255 222 235; /* #FFDEEB */
+  --avatar-2: 208 235 255; /* #D0EBFF */
+  --avatar-3: 255 243 191; /* #FFF3BF */
+  --avatar-4: 229 219 255; /* #E5DBFF */
+  --avatar-5: 195 250 232; /* #C3FAE8 */
+}
+
 html {
   font-size: 16px; /* the designs are drawn at 16px; their check-in screens already use large type */
   -webkit-text-size-adjust: 100%;
