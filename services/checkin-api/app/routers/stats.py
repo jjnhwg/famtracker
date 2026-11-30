@@ -1,0 +1,19 @@
+"""Read side: what the consumer services saved in Postgres."""
+
+from fastapi import APIRouter, Depends
+
+from app.dependencies import Caller, current_caller
+from app.schemas.common import Habit
+from app.services import stats
+
+router = APIRouter(tags=["stats"])
+
+
+@router.get("/streaks/{user_id}")
+def get_streak(user_id: str, c: Caller = Depends(current_caller)) -> dict:
+    return stats.get_streak(c, user_id)
+
+
+@router.get("/families/{family_id}/leaderboard")
+def leaderboard(family_id: str, habit: Habit = "walk", c: Caller = Depends(current_caller)) -> dict:
+    return stats.leaderboard(c, family_id, habit)

@@ -1,0 +1,6 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32
+confluent-kafka>=2.6
+psycopg[binary]>=3.2
+tzdata>=2024.2
+itsdangerous>=2.2

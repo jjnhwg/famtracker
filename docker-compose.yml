@@ -1,0 +1,114 @@
+# Family Check-In — the whole system. Start: docker compose up -d --build
+services:
+  kafka:
+    image: apache/kafka:4.0.0
+    container_name: kafka
+    ports:
+      - "9092:9092"   # your laptop connects to localhost:9092
+    environment:
+      # One container plays both roles (no ZooKeeper since Kafka 4 — this is "KRaft" mode).
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # Two doors in: EXTERNAL for scripts on your laptop, INTERNAL for
+      # services running inside Docker (they use kafka:29092).
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+      # Single broker, so internal topics can only have 1 copy.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      # Topics must be created on purpose. A typo'd topic name fails loudly
+      # instead of silently creating a new empty topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # One-shot job: create the topics if they don't exist yet, then exit.
+  kafka-init:
+    image: apache/kafka:4.0.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic habit-events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic habit-events-dlt --partitions 1 --replication-factor 1
+
+  postgres:
+    image: postgres:16.4-alpine
+    container_name: postgres
+    ports:
+      - "5433:5432"   # 5432 is taken on this Mac, so connect to localhost:5433
+    environment:
+      POSTGRES_USER: famtracker
+      POSTGRES_PASSWORD: famtracker
+      POSTGRES_DB: famtracker
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # data survives `docker compose down`
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U famtracker -d famtracker"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  checkin-api:
+    build: ./services/checkin-api
+    container_name: checkin-api
+    ports:
+      - "8001:8000"   # http://localhost:8001
+    environment:
+      KAFKA_BOOTSTRAP: kafka:29092
+      DATABASE_URL: postgresql://famtracker:famtracker@postgres:5432/famtracker
+      SECRET_KEY: dev-only-secret-change-me   # signs login cookies; set a real one when deploying
+      PUBLIC_BASE_URL: http://localhost:8001  # private links look like <this>/m/<token>
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  # ── Consumers: each one is its own group, so each gets EVERY event (pub/sub).
+  streak-service:
+    build: { context: ./services, dockerfile: consumer.Dockerfile, args: { SERVICE: streak-service } }
+    container_name: streak-service
+    environment: &consumer-env
+      KAFKA_BOOTSTRAP: kafka:29092
+      DATABASE_URL: postgresql://famtracker:famtracker@postgres:5432/famtracker
+    depends_on: &consumer-deps
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  leaderboard-service:
+    build: { context: ./services, dockerfile: consumer.Dockerfile, args: { SERVICE: leaderboard-service } }
+    container_name: leaderboard-service
+    environment: *consumer-env
+    depends_on: *consumer-deps
+    restart: unless-stopped
+
+  # 2 copies in ONE group: they split the 3 partitions (queue).
+  # (No container_name: Docker names them notification-service-1 and -2.)
+  notification-service:
+    build: { context: ./services, dockerfile: consumer.Dockerfile, args: { SERVICE: notification-service } }
+    deploy:
+      replicas: 2
+    environment: *consumer-env
+    depends_on: *consumer-deps
+    restart: unless-stopped
+
+volumes:
+  pgdata:
