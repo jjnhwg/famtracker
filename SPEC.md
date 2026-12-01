@@ -60,6 +60,9 @@ For every stage:
     GOAL_CHANGED
     Someone changes a daily target
     4
+    HABIT_UNDONE
+    Someone takes back today's check-ins or rest day for a habit
+    5
     Topics
     Topic
     Partitions

@@ -16,7 +16,7 @@ from app.core.config import DEFAULT_TZ, TOPIC
 from app.db import connect
 from app.dependencies import Caller
 from app.schemas.common import unit_for
-from app.schemas.events import CheckInRequest, ClientEvent, GoalRequest, Published, SkipRequest
+from app.schemas.events import CheckInRequest, ClientEvent, GoalRequest, Published, SkipRequest, UndoRequest
 
 
 def subject(c: Caller, user_id: str | None) -> tuple[str, str, str]:
@@ -86,6 +86,12 @@ def skip(c: Caller, req: SkipRequest) -> Published:
     if req.reason:
         fields["reason"] = req.reason
     return publish("HABIT_SKIPPED", c, req, req.userId, fields)
+
+
+def undo(c: Caller, req: UndoRequest) -> Published:
+    """Only today can be undone: the streak service keeps one day of history."""
+    today = datetime.now(ZoneInfo(DEFAULT_TZ)).date()
+    return publish("HABIT_UNDONE", c, req, req.userId, {"habit": req.habit, "date": today.isoformat()})
 
 
 def change_goal(c: Caller, req: GoalRequest) -> Published:

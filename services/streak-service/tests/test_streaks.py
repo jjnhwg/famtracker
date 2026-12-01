@@ -73,3 +73,68 @@ def test_first_event_ever_is_a_skip():
     s = apply_skip(None, NOV(1))
     assert (s.current, s.best) == (0, 0)
     assert apply_checkin(s, NOV(2)).current == 1
+
+
+# --------------------------------------------------------------- undo ----
+
+from streaks import UNKNOWN, apply_undo, remember_before  # noqa: E402
+
+
+def checkin(prev, day):
+    return remember_before(prev, apply_checkin(prev, day))
+
+
+def skip(prev, day):
+    return remember_before(prev, apply_skip(prev, day))
+
+
+def test_undo_todays_checkin_restores_yesterday():
+    yesterday = checkin(checkin(None, NOV(27)), NOV(28))
+    today = checkin(yesterday, NOV(29))
+    assert today == Streak(3, 3, NOV(29))
+    assert apply_undo(today, NOV(29)) == Streak(2, 2, NOV(28))
+
+
+def test_undo_also_takes_back_a_new_best():
+    prev = Streak(4, 4, NOV(28))
+    assert apply_undo(checkin(prev, NOV(29)), NOV(29)).best == 4
+
+
+def test_undo_the_very_first_day_removes_the_streak():
+    assert apply_undo(checkin(None, NOV(29)), NOV(29)) is None
+
+
+def test_undo_a_rest_day():
+    prev = Streak(4, 6, NOV(28))
+    assert apply_undo(skip(prev, NOV(29)), NOV(29)) == prev
+
+
+def test_undo_clears_the_whole_day_rest_then_walk():
+    prev = Streak(4, 6, NOV(28))
+    s = checkin(skip(prev, NOV(29)), NOV(29))  # rest day, then walked anyway
+    s = checkin(s, NOV(29))                     # and again
+    assert apply_undo(s, NOV(29)) == prev
+
+
+def test_undo_another_day_changes_nothing():
+    s = checkin(Streak(4, 6, NOV(28)), NOV(29))
+    assert apply_undo(s, NOV(28)) is s
+
+
+def test_undo_twice_changes_nothing_the_second_time():
+    once = apply_undo(checkin(Streak(4, 6, NOV(28)), NOV(29)), NOV(29))
+    assert once.before is UNKNOWN
+    assert apply_undo(once, NOV(28)) is once
+
+
+def test_old_rows_without_a_snapshot_cant_be_undone():
+    s = Streak(4, 6, NOV(29))  # saved before undo existed
+    assert apply_undo(s, NOV(29)) is s
+
+
+def test_check_in_again_after_undo():
+    prev = Streak(4, 6, NOV(28))
+    undone = apply_undo(checkin(prev, NOV(29)), NOV(29))
+    again = checkin(undone, NOV(29))
+    assert again == Streak(5, 6, NOV(29))
+    assert apply_undo(again, NOV(29)) == prev

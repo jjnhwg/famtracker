@@ -10,8 +10,8 @@ router = APIRouter(tags=["stats"])
 
 
 @router.get("/streaks/{user_id}")
-def get_streak(user_id: str, c: Caller = Depends(current_caller)) -> dict:
-    return stats.get_streak(c, user_id)
+def get_streak(user_id: str, habit: Habit | None = None, c: Caller = Depends(current_caller)) -> dict:
+    return stats.get_streak(c, user_id, habit)
 
 
 @router.get("/families/{family_id}/leaderboard")

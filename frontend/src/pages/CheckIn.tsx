@@ -1,9 +1,9 @@
 import { type FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import type { HabitKey, MemberSummary, Published, UserHabit } from "../api";
-import { api, habitInfo, isYesNo, habitPast, habitQuestion, habitsOf, lastSevenDays } from "../api";
+import type { DayStatus, HabitKey, MemberSummary, Published, UserHabit } from "../api";
+import { MAX_HABITS, api, forHabit, habitInfo, habitLabel, isYesNo, habitPast, habitQuestion, habitsOf, lastSevenDays } from "../api";
 import { HabitIcon, WeekDots } from "../components/Habit";
-import { BackIcon, CheckIcon, FlameIcon } from "../components/Icons";
+import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, inputCls, primaryBtn } from "../components/Layout";
 import { SettingsButton, Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
@@ -16,11 +16,11 @@ export default function CheckIn() {
   const p = paths(session);
   const [params] = useSearchParams();
   const { summary, error, load, publish } = useSummary(me.familyId);
-  const [picked, setPicked] = useState<HabitKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{ p: Published; text: string; synced: boolean } | null>(null);
-  const [justDone, setJustDone] = useState<string | null>(null); // userId: show "Nice work" before the consumers catch up
+  // "userId:habit" just checked in or undone: show it before the consumers catch up.
+  const [optimistic, setOptimistic] = useState<{ key: string; today: DayStatus } | null>(null);
 
   if (!summary) {
     return <Shell active="checkin">{error ? <div className="px-5 pt-10"><ErrorBox message={error} onRetry={load} /></div> : <Spinner />}</Shell>;
@@ -32,21 +32,30 @@ export default function CheckIn() {
   const who = mine ? "you" : subject.name;
   const onBehalf = mine ? undefined : subject.userId;
   const habits = habitsOf(subject);
-  const habit = habits.find((h) => h.key === picked) ?? habits[0];
-  const status = justDone === subject.userId && subject.today === "pending" ? "done" : subject.today;
+  const habit = habits[0]; // one habit: the big-button screen. Two or more: MultiHabits, a card each.
+  const doneKey = (key: HabitKey) => `${subject.userId}:${key}`;
+  const statusOf = (key: HabitKey) => {
+    const t = forHabit(subject, key).today;
+    if (optimistic?.key !== doneKey(key)) return t;
+    if (optimistic.today === "done") return t === "pending" ? "done" : t;
+    return "pending"; // undone
+
+  };
+  const view = habit ? forHabit(subject, habit.key) : subject;
+  const status = habit ? statusOf(habit.key) : subject.today;
   const habitHref = forId ? `${p.habit}?for=${forId}` : p.habit;
   const weekday = new Date(`${summary.today}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" });
 
-  async function send(fn: () => Promise<Published>, text: string, marksDone: boolean) {
+  async function send(fn: () => Promise<Published>, text: string, shows: { key: HabitKey; today: DayStatus } | null) {
     setBusy(true);
     setSendError(null);
     try {
       const pending = publish(fn, subject.userId);
-      if (marksDone) setJustDone(subject.userId);
+      setOptimistic(shows && { key: doneKey(shows.key), today: shows.today });
       const r = await pending;
       setReceipt({ ...r, text });
     } catch (e) {
-      setJustDone(null);
+      setOptimistic(null);
       setSendError(e instanceof Error ? e.message : "Couldn't save it. Please try again.");
     } finally {
       setBusy(false);
@@ -54,13 +63,42 @@ export default function CheckIn() {
   }
 
   const logAmount = (h: UserHabit, n: number) =>
-    send(() => api.checkIn(h.key, n, onBehalf, h.unit), habitPast(h.key, n, mine ? "You" : subject.name, h.unit), true);
+    send(() => api.checkIn(h.key, n, onBehalf, h.unit), habitPast(h.key, n, mine ? "You" : subject.name, h.unit), { key: h.key, today: "done" });
+
+  const undo = (h: UserHabit) =>
+    send(
+      () => api.undo(h.key, onBehalf),
+      `Took back today's ${habitInfo(h.key, h.unit).label.toLowerCase()} for ${mine ? "you" : subject.name}`,
+      { key: h.key, today: "pending" },
+    );
 
   const others = summary.members.filter((m) => m.userId !== subject.userId);
+  const multi = habits.length > 1;
+  const addHref = `${p.habit}?add=1${forId ? `&for=${forId}` : ""}`;
+  const canAdd = habits.length > 0 && habits.length < MAX_HABITS;
 
   return (
     <Shell active={mine ? "checkin" : "circle"}>
       <div className="flex flex-col gap-[22px] px-5 pt-6 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-8 lg:p-0">
+        {multi ? (
+          <MultiHabits
+            habits={habits}
+            subject={subject}
+            today={summary.today}
+            greeting={mine ? `Hi ${me.name} · ${weekday}` : `Logging for ${subject.name} · ${weekday}`}
+            mine={mine}
+            backHref={mine ? undefined : p.circle}
+            statusOf={statusOf}
+            busy={busy}
+            sendError={sendError}
+            receipt={receipt}
+            onLog={logAmount}
+            onUndo={undo}
+            onRest={(h) => send(() => api.skip(h.key, onBehalf), `Rest day for ${mine ? "you" : subject.name}`, null)}
+            habitHref={habitHref}
+            addHref={canAdd ? addHref : undefined}
+          />
+        ) : (
         <div className="flex flex-col gap-[22px]">
           <header className="relative text-center lg:text-left">
             {!mine && (
@@ -85,26 +123,6 @@ export default function CheckIn() {
             )}
           </header>
 
-          {habits.length > 1 && (
-            <div className="flex justify-center gap-2 lg:justify-start" role="group" aria-label="Which habit">
-              {habits.map((h) => {
-                const on = h.key === habit?.key;
-                return (
-                  <button
-                    key={h.key}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => setPicked(h.key)}
-                    className={`flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-[15px] ${on ? "border-done bg-done font-semibold text-on-done" : "border-field bg-surface font-medium"}`}
-                  >
-                    <HabitIcon habit={h.key} size={16} />
-                    {habitInfo(h.key, h.unit).label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {habit ? (
             <section className="flex flex-col items-center gap-5 lg:rounded-[24px] lg:border lg:border-line lg:bg-surface lg:py-12">
               <BigButton status={status} busy={busy} onTap={() => logAmount(habit, habit.target)} />
@@ -113,12 +131,14 @@ export default function CheckIn() {
                 key={`${habit.key}-${subject.userId}`}
                 habit={habit}
                 busy={busy}
-                canRest={status === "pending"}
+                status={status}
                 onLog={(n) => logAmount(habit, n)}
-                onRest={() => send(() => api.skip(habit.key, onBehalf), `Rest day for ${mine ? "you" : subject.name}`, false)}
+                onUndo={() => undo(habit)}
+                onRest={() => send(() => api.skip(habit.key, onBehalf), `Rest day for ${mine ? "you" : subject.name}`, null)}
                 habitHref={habitHref}
               />
               {receipt && <Receipt {...receipt} />}
+              {canAdd && <AddHabitLink href={addHref} />}
             </section>
           ) : (
             <section className="flex flex-col items-center gap-4 rounded-[20px] border-2 border-dashed border-field px-6 py-10 text-center">
@@ -131,9 +151,10 @@ export default function CheckIn() {
             </section>
           )}
         </div>
+        )}
 
         <aside className="flex flex-col gap-[22px] lg:gap-4">
-          <StreakCard m={subject} today={summary.today} status={status} mine={mine} />
+          {!multi && <StreakCard m={view} today={summary.today} status={status} mine={mine} />}
           {others.length > 0 && (
             <section className="flex flex-col gap-2.5 lg:rounded-[20px] lg:border lg:border-line lg:bg-surface lg:p-[18px]">
               <div className="flex items-baseline justify-between">
@@ -190,15 +211,17 @@ function BigButton({ status, busy, onTap }: { status: MemberSummary["today"]; bu
 function MoreOptions({
   habit,
   busy,
-  canRest,
+  status,
   onLog,
+  onUndo,
   onRest,
   habitHref,
 }: {
   habit: UserHabit;
   busy: boolean;
-  canRest: boolean;
+  status: DayStatus;
   onLog: (n: number) => void;
+  onUndo: () => void;
   onRest: () => void;
   habitHref: string;
 }) {
@@ -225,7 +248,12 @@ function MoreOptions({
             Log a different amount
           </button>
         )}
-        {canRest && (
+        {status !== "pending" && (
+          <button type="button" onClick={onUndo} disabled={busy} className="rounded-lg px-2 py-2.5 font-semibold text-ink underline active:bg-chip disabled:opacity-40">
+            {status === "rest" ? "Undo rest day" : "Undo, I didn’t do it"}
+          </button>
+        )}
+        {status === "pending" && (
           <button type="button" onClick={onRest} disabled={busy} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip disabled:opacity-40">
             Take a rest day
           </button>
@@ -273,9 +301,26 @@ function MoreOptions({
   );
 }
 
-function StreakCard({ m, today, status, mine }: { m: MemberSummary; today: string; status: MemberSummary["today"]; mine: boolean }) {
-  // Before the Streak Service catches up, count today in already.
-  const n = status === "done" && m.today === "pending" ? m.streak.current + 1 : m.streak.current;
+function StreakCard({
+  m,
+  today,
+  status,
+  mine,
+  habitName,
+}: {
+  m: MemberSummary;
+  today: string;
+  status: MemberSummary["today"];
+  mine: boolean;
+  habitName?: string; // set when there's more than one habit: whose streak this is
+}) {
+  // Before the Streak Service catches up, count today in (or out) already.
+  const n =
+    status === "done" && m.today === "pending"
+      ? m.streak.current + 1
+      : status === "pending" && m.today === "done"
+        ? Math.max(0, m.streak.current - 1)
+        : m.streak.current;
   const days = lastSevenDays({ ...m, today: status }, today);
   const doneThisWeek = days.filter((d) => d.kind === "done" || d.kind === "rest").length;
   const message =
@@ -293,7 +338,10 @@ function StreakCard({ m, today, status, mine }: { m: MemberSummary; today: strin
       <div className="flex items-center justify-center gap-2">
         <FlameIcon size={30} className="text-ember" />
         <span className="font-display text-[40px] font-bold leading-none text-ember">{n}</span>
-        <span className="text-base font-medium text-muted">{mine ? "day streak" : `day streak for ${m.name}`}</span>
+        <span className="text-base font-medium text-muted">
+          {habitName ? `day ${habitName.toLowerCase()} streak` : "day streak"}
+          {!mine && ` for ${m.name}`}
+        </span>
       </div>
       <WeekDots days={days} big />
       <div className="text-center text-sm text-muted">
@@ -320,6 +368,189 @@ function FamilyFace({ m, isMe }: { m: MemberSummary; isMe: boolean }) {
         {isMe ? "You" : m.name}
       </span>
     </li>
+  );
+}
+
+/** Board I: two or more habits, one card each, every card with its own streak, week and button. */
+function MultiHabits({
+  habits,
+  subject,
+  today,
+  greeting,
+  mine,
+  backHref,
+  statusOf,
+  busy,
+  sendError,
+  receipt,
+  onLog,
+  onUndo,
+  onRest,
+  habitHref,
+  addHref,
+}: {
+  habits: UserHabit[];
+  subject: MemberSummary;
+  today: string;
+  greeting: string;
+  mine: boolean;
+  backHref?: string;
+  statusOf: (key: HabitKey) => DayStatus;
+  busy: boolean;
+  sendError: string | null;
+  receipt: { p: Published; text: string; synced: boolean } | null;
+  onLog: (h: UserHabit, n: number) => void;
+  onUndo: (h: UserHabit) => void;
+  onRest: (h: UserHabit) => void;
+  habitHref: string;
+  addHref?: string;
+}) {
+  const n = habits.filter((h) => statusOf(h.key) !== "pending").length;
+  const allDone = n === habits.length;
+  return (
+    <div className="flex flex-col gap-[18px]">
+      <header className="relative flex flex-col gap-3">
+        {backHref && (
+          <Link to={backHref} aria-label="Back to everyone" className="absolute -left-3 -top-2 flex h-11 w-11 items-center justify-center rounded-full active:bg-chip lg:hidden">
+            <BackIcon />
+          </Link>
+        )}
+        {mine && (
+          <div className="absolute -right-3 -top-2 lg:hidden">
+            <SettingsButton />
+          </div>
+        )}
+        <div className={`text-base text-muted ${backHref ? "pl-8 lg:pl-0" : ""}`}>{greeting}</div>
+        <h1 className="font-display text-[30px] font-semibold leading-[1.15] tracking-[-0.02em] lg:text-[36px]">
+          {allDone ? "All done for today." : `${n} of ${habits.length} done today`}
+        </h1>
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${habits.length}, minmax(0, 1fr))` }} role="img" aria-label={`${n} of ${habits.length} habits done`}>
+          {habits.map((h, i) => (
+            <div key={h.key} className={`h-2.5 rounded-full ${i < n ? "bg-done" : "bg-line"}`} />
+          ))}
+        </div>
+      </header>
+
+      {allDone && (
+        <div role="status" className="flex items-center gap-3 rounded-[18px] bg-done px-4 py-3.5 text-on-done">
+          <CheckIcon size={26} />
+          <div>
+            <div className="text-base font-bold">{habits.length === 2 ? "Both" : "All"} done today!</div>
+            <div className="text-sm opacity-90">{mine ? "Your family can see it." : `${subject.name}’s family can see it.`}</div>
+          </div>
+        </div>
+      )}
+
+      {sendError && <ErrorBox message={sendError} />}
+
+      {habits.map((h) => (
+        <HabitCard
+          key={h.key}
+          habit={h}
+          m={forHabit(subject, h.key)}
+          status={statusOf(h.key)}
+          today={today}
+          busy={busy}
+          onLog={(amt) => onLog(h, amt)}
+          onUndo={() => onUndo(h)}
+          onRest={() => onRest(h)}
+          habitHref={habitHref}
+        />
+      ))}
+
+      {receipt && <Receipt {...receipt} />}
+      {addHref && <AddHabitLink href={addHref} />}
+    </div>
+  );
+}
+
+function HabitCard({
+  habit,
+  m,
+  status,
+  today,
+  busy,
+  onLog,
+  onUndo,
+  onRest,
+  habitHref,
+}: {
+  habit: UserHabit;
+  m: MemberSummary; // already seen through this habit (forHabit)
+  status: DayStatus;
+  today: string;
+  busy: boolean;
+  onLog: (n: number) => void;
+  onUndo: () => void;
+  onRest: () => void;
+  habitHref: string;
+}) {
+  // Before the Streak Service catches up, count today in (or back out) already.
+  const n = Math.max(0, m.streak.current + (status === "done" && m.today === "pending" ? 1 : status === "pending" && m.today === "done" ? -1 : 0));
+  const days = lastSevenDays({ ...m, streak: { ...m.streak, current: n }, today: status }, today);
+  const label = habitLabel(habit);
+  return (
+    <section className="flex flex-col gap-3.5 rounded-[22px] border border-line bg-surface p-[18px]">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-chip">
+            <HabitIcon habit={habit.key} size={18} />
+          </span>
+          <div className="min-w-0">
+            <h2 className="font-display text-[21px] font-semibold leading-tight">{label}</h2>
+            <div className="text-sm text-muted">Every day</div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1" aria-label={`${n} day streak`}>
+          <FlameIcon size={20} className={n > 0 ? "text-ember" : "text-faint"} />
+          <span aria-hidden="true" className={`font-display text-2xl font-bold ${n > 0 ? "text-ember" : "text-faint"}`}>{n}</span>
+          <span aria-hidden="true" className="text-[13px] text-muted">{n === 1 ? "day" : "days"}</span>
+        </div>
+      </div>
+
+      <WeekDots days={days} big />
+
+      {status === "done" ? (
+        <button
+          type="button"
+          onClick={onUndo}
+          disabled={busy}
+          aria-label={`${label}: done today. Tap to undo.`}
+          className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-done text-[17px] font-bold text-on-done disabled:opacity-60"
+        >
+          <CheckIcon size={20} />
+          {busy ? "Saving…" : "Done today"}
+        </button>
+      ) : status === "rest" ? (
+        <div role="status" className="flex h-14 items-center justify-center rounded-2xl bg-chip text-[17px] font-bold text-muted">
+          Rest day · streak is safe
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onLog(habit.target)}
+          disabled={busy}
+          aria-label={`${label}: yes, I did it`}
+          className="h-14 rounded-2xl border-2 border-dashed border-ember bg-surface text-[17px] font-bold text-ink active:scale-[0.99] disabled:opacity-60"
+        >
+          {busy ? "Saving…" : "Yes, I did it"}
+        </button>
+      )}
+
+      <MoreOptions habit={habit} busy={busy} status={status} onLog={onLog} onUndo={onUndo} onRest={onRest} habitHref={habitHref} />
+    </section>
+  );
+}
+
+function AddHabitLink({ href }: { href: string }) {
+  return (
+    <Link
+      to={href}
+      className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border-[1.5px] border-dashed border-field text-[15px] font-bold active:bg-chip"
+    >
+      <PlusIcon size={18} />
+      Add another habit
+    </Link>
   );
 }
 
