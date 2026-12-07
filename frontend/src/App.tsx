@@ -7,7 +7,9 @@ import CheckIn from "./pages/CheckIn";
 import Circle from "./pages/Circle";
 import HabitSetup from "./pages/HabitSetup";
 import Invite from "./pages/Invite";
+import Leaderboard from "./pages/Leaderboard";
 import Login from "./pages/Login";
+import Settings from "./pages/Settings";
 import type { Session } from "./session";
 import { useSession } from "./session";
 
@@ -15,11 +17,13 @@ import { useSession } from "./session";
  * Signed in with a cookie (organizer, or a member who opened their link before):
  *   "/"          organizer: everyone's streaks · member: their check-in
  *   "/family"    everyone's streaks (members)
+ *   "/leaderboard" everyone ranked by weekly goal progress / streaks
  *   "/checkin"   your check-in (organizer: ?for=<userId> logs for someone)
  *   "/habit"     pick / change a habit (organizer: ?for=<userId>)
  *   "/invite"    invite someone, copy / reset links (organizer)
+ *   "/settings"  your profile + appearance (and sign out for the organizer)
  * A member's private link (the link IS the login):
- *   "/m/:token"  their check-in · "/m/:token/family" · "/m/:token/habit"
+ *   "/m/:token"  their check-in · "/m/:token/family" · "/m/:token/habit" · "/m/:token/settings"
  */
 export default function App() {
   return (
@@ -28,14 +32,18 @@ export default function App() {
       <Route path="/m/:token" element={<MemberLink />}>
         <Route index element={<CheckIn />} />
         <Route path="family" element={<Circle />} />
+        <Route path="leaderboard" element={<Leaderboard />} />
         <Route path="habit" element={<HabitSetup />} />
+        <Route path="settings" element={<Settings />} />
       </Route>
       <Route element={<SignedIn />}>
         <Route path="/" element={<Home />} />
         <Route path="/family" element={<Circle />} />
+        <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/checkin" element={<CheckIn />} />
         <Route path="/habit" element={<HabitSetup />} />
         <Route path="/invite" element={<Invite />} />
+        <Route path="/settings" element={<Settings />} />
         <Route path="/people" element={<Navigate to="/invite" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

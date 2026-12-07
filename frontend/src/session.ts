@@ -20,7 +20,9 @@ export function paths({ me, base }: Session) {
   return {
     circle: owner ? "/" : `${base}/family`,
     checkin: owner ? "/checkin" : base || "/",
+    leaderboard: `${base}/leaderboard`,
     habit: `${base}/habit`,
     invite: "/invite",
+    settings: `${base}/settings`,
   };
 }

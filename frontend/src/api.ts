@@ -1,7 +1,7 @@
 // Thin client for the Check-In API (services/checkin-api). Everything goes
 // through /api on the same origin (see vite.config.ts), so cookies just work.
 //
-// Writes (check-in, rest day, goal) are NOT saved by the API itself: it
+// Writes (check-in, rest day, undo, goal) are NOT saved by the API itself: it
 // publishes an event to Kafka and answers 202 with where the event landed.
 // The consumer services update Postgres a moment later, which is why the UI
 // re-reads the summary shortly after each write.
@@ -40,12 +40,24 @@ export interface Family {
   members: Member[];
 }
 
+export type DayStatus = "done" | "rest" | "pending";
+
+export interface Streak {
+  current: number;
+  best: number;
+  lastDate: string | null;
+}
+
 export interface MemberSummary {
   userId: string;
   name: string;
   role: Role;
-  streak: { current: number; best: number; lastDate: string | null };
-  today: "done" | "rest" | "pending";
+  /** Overall, for ranking people: their longest current habit streak. */
+  streak: Streak;
+  /** Overall: "done" once every habit is covered today. */
+  today: DayStatus;
+  /** Each habit's own streak and today (older APIs leave it out). */
+  streaks?: Partial<Record<HabitKey, Streak & { today: DayStatus }>>;
   week: Partial<Record<HabitKey, number>>;
   goals: Partial<Record<HabitKey, number>>;
   units?: Partial<Record<HabitKey, string>>; // custom habits' units (older APIs leave it out)
@@ -61,7 +73,7 @@ export interface Summary {
 /** The API's 202 receipt: the event is safely in Kafka at this partition/offset. */
 export interface Published {
   eventId: string;
-  type: "HABIT_CHECKED_IN" | "HABIT_SKIPPED" | "GOAL_CHANGED";
+  type: "HABIT_CHECKED_IN" | "HABIT_SKIPPED" | "HABIT_UNDONE" | "GOAL_CHANGED";
   partition: number;
   offset: number;
 }
@@ -161,6 +173,8 @@ export const api = {
   checkIn: (habit: HabitKey, amount: number, userId?: string, unit?: string) =>
     publish("/checkins", { habit, amount, userId, unit: isPreset(habit) ? undefined : unit }),
   skip: (habit: HabitKey, userId?: string) => publish("/skips", { habit, userId }),
+  /** Take back today's check-ins and rest day for this habit. */
+  undo: (habit: HabitKey, userId?: string) => publish("/undos", { habit, userId }),
   setGoal: (habit: HabitKey, dailyTarget: number, userId?: string, unit?: string) =>
     publish("/goals", { habit, dailyTarget, userId, unit: isPreset(habit) ? undefined : unit }),
 };
@@ -192,8 +206,15 @@ function quickAmounts(unit: string, target?: number): number[] {
   return out.length >= 2 ? out : customTargets(unit);
 }
 
-/** Units offered when making your own habit. */
-export const CUSTOM_UNITS = ["minutes", "times", "reps", "pages"];
+/**
+ * Unit for a yes/no habit ("Wake up early"): no amount, you either did it or not.
+ * Saved as a goal of 1 with this unit, and each check-in logs 1.
+ */
+export const YES_NO = "done";
+
+export function isYesNo(h: { key: HabitKey; unit?: string }): boolean {
+  return !isPreset(h.key) && h.unit === YES_NO;
+}
 
 /** Daily targets offered for a custom habit, by unit. */
 export function customTargets(unit: string): number[] {
@@ -235,6 +256,7 @@ export function amountText(key: HabitKey, n: number, unit?: string): string {
     return `${n} ${n === 1 ? w.one : w.many}`;
   }
   const u = unit || "times";
+  if (u === YES_NO) return "";
   if (n === 1) {
     if (u === "times") return "once";
     if (u.endsWith("s") && !u.endsWith("ss")) return `1 ${u.slice(0, -1)}`;
@@ -247,19 +269,41 @@ const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 /** "Walk 20 minutes" · "Stretch 10 minutes" */
 export function habitLabel(h: UserHabit): string {
   const verb = isPreset(h.key) ? WORDS[h.key].Verb : h.key;
-  return `${verb} ${amountText(h.key, h.target, h.unit)}`;
+  return `${verb} ${amountText(h.key, h.target, h.unit)}`.trim();
 }
 
 /** "Did you walk 20 minutes today?" / "Did Mom stretch 10 minutes today?" */
 export function habitQuestion(h: UserHabit, who: string): string {
   const verb = isPreset(h.key) ? WORDS[h.key].verb : lower(h.key);
-  return `Did ${who} ${verb} ${amountText(h.key, h.target, h.unit)} today?`;
+  return `Did ${who} ${`${verb} ${amountText(h.key, h.target, h.unit)}`.trim()} today?`;
 }
 
 /** "Mom walked 20 minutes" · "Mom logged stretch: 10 minutes" */
 export function habitPast(key: HabitKey, n: number, who: string, unit?: string): string {
   if (isPreset(key)) return `${who} ${WORDS[key].past} ${amountText(key, n)}`;
+  if (unit === YES_NO) return `${who} checked off ${lower(key)}`;
   return `${who} logged ${lower(key)}: ${amountText(key, n, unit)}`;
+}
+
+/**
+ * The member as seen through one habit: its own streak and today, so the
+ * streak card and week dots show that habit alone. Older APIs without
+ * per-habit streaks fall back to the person's overall numbers.
+ */
+export function forHabit(m: MemberSummary, key: HabitKey): MemberSummary {
+  if (!m.streaks) return m;
+  const s = m.streaks[key];
+  return { ...m, streak: s ?? { current: 0, best: 0, lastDate: null }, today: s?.today ?? "pending" };
+}
+
+/** Up to 3 habits each, so it stays easy. */
+export const MAX_HABITS = 3;
+
+/** How many of the member's habits are covered (done or rest) today. */
+export function habitsCovered(m: MemberSummary): { covered: number; total: number } {
+  const habits = habitsOf(m);
+  const covered = m.streaks ? habits.filter((h) => forHabit(m, h.key).today !== "pending").length : m.today === "pending" ? 0 : habits.length;
+  return { covered, total: habits.length };
 }
 
 // ---- the last 7 days, as dots

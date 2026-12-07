@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { MemberSummary } from "../api";
-import { habitLabel, habitsOf, lastSevenDays } from "../api";
+import { forHabit, habitLabel, habitsCovered, habitsOf, lastSevenDays } from "../api";
 import { WeekDots } from "../components/Habit";
-import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
+import { BackIcon, CheckIcon, FlameIcon, PlusIcon, TrophyIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, primaryBtn } from "../components/Layout";
-import { Shell } from "../components/Shell";
+import { SettingsButton, Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
 import { useLinks, useSummary } from "../useSummary";
 
-/** Design 1 "Your circle": everyone's habit, streak and last 7 days, on one screen. */
+/** Design 1 / H "Your circle": everyone's habits, each with its own streak and last 7 days, on one screen. */
 export default function Circle() {
   const session = useSession();
   const { me } = session;
@@ -30,8 +30,11 @@ export default function Circle() {
   // You first, then whoever still needs to check in, then the rest.
   const order = (m: MemberSummary) => (m.userId === me.userId ? 0 : m.today === "pending" ? 1 : 2);
   const members = [...summary.members].sort((a, b) => order(a) - order(b) || b.streak.current - a.streak.current);
-  const doneCount = members.filter((m) => m.today !== "pending").length;
-  const pct = Math.round((100 * doneCount) / members.length);
+  // Count habits, not people: Mom with 1 of 2 done isn't "done", but isn't zero either.
+  const counts = members.map(habitsCovered);
+  const doneCount = counts.reduce((s, c) => s + c.covered, 0);
+  const total = counts.reduce((s, c) => s + c.total, 0);
+  const pct = total ? Math.round((100 * doneCount) / total) : 0;
   const dateText = new Date(`${summary.today}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
   const mine = members.find((m) => m.userId === me.userId);
 
@@ -47,11 +50,17 @@ export default function Circle() {
             )}
             <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted">{me.familyName}</div>
           </div>
-          {owner && (
-            <Link to={p.invite} aria-label="Invite someone" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
-              <PlusIcon />
+          <div className="flex items-center gap-1">
+            <Link to={p.leaderboard} aria-label="Leaderboard" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
+              <TrophyIcon />
             </Link>
-          )}
+            {owner && (
+              <Link to={p.invite} aria-label="Invite someone" className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface active:bg-chip">
+                <PlusIcon />
+              </Link>
+            )}
+            <SettingsButton />
+          </div>
         </div>
         <div className="flex flex-col gap-3.5 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between lg:gap-4">
           <div className="flex items-end justify-between lg:block">
@@ -61,15 +70,15 @@ export default function Circle() {
             </div>
             <div className="text-right lg:hidden">
               <div className="font-display text-[22px] font-semibold">
-                {doneCount} of {members.length}
+                {doneCount} of {total}
               </div>
-              <div className="text-[13px] text-muted">done today</div>
+              <div className="text-[13px] text-muted">habits done</div>
             </div>
           </div>
           <div className="flex flex-col gap-2 lg:w-[320px]">
             <div className="hidden justify-between text-sm lg:flex">
               <span className="font-semibold">
-                {doneCount} of {members.length} done today
+                {doneCount} of {total} habits done today
               </span>
               <span className="text-muted">{pct}%</span>
             </div>
@@ -126,12 +135,14 @@ export default function Circle() {
 }
 
 function smsNudge(m: MemberSummary, link: string): string {
-  const h = habitsOf(m)[0];
+  const habits = habitsOf(m);
+  const h = habits.find((x) => forHabit(m, x.key).today === "pending") ?? habits[0];
   const what = h ? habitLabel(h).toLowerCase() : "check in";
   const text = `Hi ${m.name}! Just a nudge: don't forget to ${what} today so your streak keeps going. ${link}`;
   return `sms:?&body=${encodeURIComponent(text)}`;
 }
 
+/** Board H: a person, then one row per habit, each with its own status, week and streak. */
 function PersonCard({
   m,
   today,
@@ -146,53 +157,86 @@ function PersonCard({
   nudge?: { href: string; sent: boolean; onSend: () => void };
 }) {
   const habits = habitsOf(m);
-  const habitText = habits.length ? habits.map(habitLabel).join(" · ") : "No habit picked yet";
-  const n = m.streak.current;
+  const { covered, total } = habitsCovered(m);
+  const summary =
+    total === 0
+      ? "No habit picked yet"
+      : m.today === "rest" && covered === total
+        ? "Rest day"
+        : total === 1
+          ? covered
+            ? "Done today"
+            : "Not yet today"
+          : `${covered} of ${total} done today`;
 
   const top = (
     <>
       <Avatar name={m.name} dark={isMe} />
       <div className="min-w-0 flex-grow">
         <div className="text-base font-semibold">{isMe ? "You" : m.name}</div>
-        <div className={`truncate text-sm ${habits.length ? "text-muted" : "italic text-faint"}`}>{habitText}</div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1" aria-label={`${n} day streak`}>
-        <FlameIcon className={n > 0 ? "text-ember" : "text-faint"} />
-        <span className={`font-display text-xl font-bold ${n > 0 ? "text-ember" : "text-faint"}`}>{n}</span>
-        <span className="text-[12px] text-muted">{n === 1 ? "day" : "days"}</span>
+        <div className={`text-[13px] ${total ? "text-muted" : "italic text-faint"}`}>{summary}</div>
       </div>
     </>
   );
 
   return (
     <article className="flex flex-col gap-3 rounded-[18px] border border-line bg-surface px-4 py-3.5 lg:p-[18px]">
-      {checkinHref ? (
-        <Link to={checkinHref} className="-m-1 flex items-center gap-3 rounded-xl p-1 active:bg-chip" aria-label={isMe ? "Open my check-in" : `Log for ${m.name}`}>
-          {top}
-        </Link>
-      ) : (
-        <div className="flex items-center gap-3">{top}</div>
-      )}
-
-      <div className="flex items-center justify-between gap-2">
-        <WeekDots days={lastSevenDays(m, today)} />
-        <Status m={m} isMe={isMe} checkinHref={checkinHref} nudge={nudge} />
+      <div className="flex items-center gap-3">
+        {checkinHref ? (
+          <Link to={checkinHref} className="-m-1 flex min-w-0 flex-grow items-center gap-3 rounded-xl p-1 active:bg-chip" aria-label={isMe ? "Open my check-in" : `Log for ${m.name}`}>
+            {top}
+          </Link>
+        ) : (
+          <div className="flex min-w-0 flex-grow items-center gap-3">{top}</div>
+        )}
+        {covered < total && <Action m={m} isMe={isMe} checkinHref={checkinHref} nudge={nudge} />}
       </div>
+
+      {habits.length > 0 && (
+        <ul className="flex flex-col gap-2.5">
+          {habits.map((h) => {
+            const v = forHabit(m, h.key);
+            const n = v.streak.current;
+            return (
+              <li key={h.key} className="flex items-center gap-2.5 rounded-[14px] bg-paper px-3 py-2.5">
+                <TodayMark today={v.today} />
+                <div className="flex min-w-0 flex-grow flex-col gap-1.5">
+                  <div className="truncate text-sm font-semibold">{habitLabel(h)}</div>
+                  <WeekDots days={lastSevenDays(v, today)} mini />
+                </div>
+                <div className="flex shrink-0 items-center gap-[3px]" aria-label={`${n} day streak`}>
+                  <FlameIcon size={16} className={n > 0 ? "text-ember" : "text-faint"} />
+                  <span aria-hidden="true" className={`font-display text-[17px] font-bold ${n > 0 ? "text-ember" : "text-faint"}`}>{n}</span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </article>
   );
 }
 
-const pill = "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold";
-
-function Status({ m, isMe, checkinHref, nudge }: { m: MemberSummary; isMe: boolean; checkinHref?: string; nudge?: { href: string; sent: boolean; onSend: () => void } }) {
-  if (m.today === "done")
+function TodayMark({ today }: { today: MemberSummary["today"] }) {
+  if (today === "done")
     return (
-      <span className={`${pill} bg-chip`}>
-        <CheckIcon size={14} />
-        Done
+      <span role="img" aria-label="Done today" className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-done text-on-done">
+        <CheckIcon size={14} strokeWidth={3} />
       </span>
     );
-  if (m.today === "rest") return <span className={`${pill} bg-chip text-muted`}>Rest day</span>;
+  if (today === "rest")
+    return (
+      <span role="img" aria-label="Rest day" className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-chip text-[12px] font-semibold text-muted">
+        z
+      </span>
+    );
+  return <span role="img" aria-label="Not done yet today" className="h-[26px] w-[26px] shrink-0 rounded-full border-2 border-dashed border-ember" />;
+}
+
+const pill = "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold";
+
+/** Shown while something is still left today: check in (you), or nudge them (organizer). */
+function Action({ m, isMe, checkinHref, nudge }: { m: MemberSummary; isMe: boolean; checkinHref?: string; nudge?: { href: string; sent: boolean; onSend: () => void } }) {
   if (isMe && checkinHref)
     return (
       <Link to={checkinHref} className={`${pill} bg-done text-on-done`}>
@@ -201,9 +245,9 @@ function Status({ m, isMe, checkinHref, nudge }: { m: MemberSummary; isMe: boole
     );
   if (nudge)
     return (
-      <a href={nudge.href} onClick={nudge.onSend} className={`${pill} border border-ember bg-surface text-ember active:bg-chip`}>
-        {nudge.sent ? "Nudged ✓" : "Send a nudge"}
+      <a href={nudge.href} onClick={nudge.onSend} aria-label={`Send ${m.name} a nudge`} className={`${pill} border border-ember bg-surface text-ember active:bg-chip`}>
+        {nudge.sent ? "Nudged ✓" : "Nudge"}
       </a>
     );
-  return <span className={`${pill} border border-dashed border-ember text-ember`}>Not yet</span>;
+  return null;
 }

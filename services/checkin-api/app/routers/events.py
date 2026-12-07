@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.dependencies import Caller, current_caller
-from app.schemas.events import CheckInRequest, GoalRequest, Published, SkipRequest
+from app.schemas.events import CheckInRequest, GoalRequest, Published, SkipRequest, UndoRequest
 from app.services import events
 
 router = APIRouter(tags=["events"])
@@ -17,6 +17,11 @@ def check_in(req: CheckInRequest, c: Caller = Depends(current_caller)):
 @router.post("/skips", status_code=202, response_model=Published)
 def skip(req: SkipRequest, c: Caller = Depends(current_caller)):
     return events.skip(c, req)  # → HABIT_SKIPPED
+
+
+@router.post("/undos", status_code=202, response_model=Published)
+def undo(req: UndoRequest, c: Caller = Depends(current_caller)):
+    return events.undo(c, req)  # → HABIT_UNDONE
 
 
 @router.post("/goals", status_code=202, response_model=Published)

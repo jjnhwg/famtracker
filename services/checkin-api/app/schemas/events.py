@@ -29,6 +29,12 @@ class SkipRequest(ClientEvent):
     userId: str | None = None
 
 
+class UndoRequest(ClientEvent):
+    """Take back today's answer for a habit: its check-ins and its rest day."""
+    habit: Habit
+    userId: str | None = None
+
+
 class GoalRequest(ClientEvent):
     habit: Habit
     dailyTarget: int = Field(gt=0, le=1440)
