@@ -554,15 +554,11 @@ function AddHabitLink({ href }: { href: string }) {
   );
 }
 
-/** What the API answered: proof the event is in Kafka, and whether the consumers have caught up. */
-function Receipt({ p, text, synced }: { p: Published; text: string; synced: boolean }) {
+/** A short confirmation after logging. */
+function Receipt({ text }: { p: Published; text: string; synced: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-0.5 text-center text-[12px] text-faint" aria-live="polite">
+    <div className="flex flex-col items-center text-center text-[12px]" aria-live="polite">
       <span className="font-semibold text-muted">{text}</span>
-      <span className="font-mono">
-        {p.type} → partition {p.partition} · offset {p.offset}
-      </span>
-      <span>{synced ? "Streak updated." : "In Kafka. Services still catching up…"}</span>
     </div>
   );
 }
