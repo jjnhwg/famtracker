@@ -84,11 +84,35 @@ export class ApiError extends Error {
   }
 }
 
-// Set while on a member's private link (/m/<token>), so requests identify as
-// that member even if this browser also has an organizer session.
-let memberToken: string | null = null;
+// The member this tab belongs to, once their private link (/m/<token>) has been
+// opened here. Requests carry it as a header, so they identify as that member even
+// if this browser also has an organizer session (the organizer testing a link).
+// It lives in sessionStorage (this tab only), never in the URL: the address bar
+// shows plain paths like /family, so copying a page address shares no login.
+const TAB_TOKEN_KEY = "memberToken";
+
+function readTabToken(): string | null {
+  try {
+    return sessionStorage.getItem(TAB_TOKEN_KEY);
+  } catch {
+    return null; // storage blocked: the member cookie still signs them in
+  }
+}
+
+let memberToken: string | null = readTabToken();
+
 export function setMemberToken(token: string | null) {
   memberToken = token;
+  try {
+    if (token) sessionStorage.setItem(TAB_TOKEN_KEY, token);
+    else sessionStorage.removeItem(TAB_TOKEN_KEY);
+  } catch {
+    /* storage blocked: keep it in memory for this page load */
+  }
+}
+
+export function hasMemberToken(): boolean {
+  return memberToken !== null;
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {

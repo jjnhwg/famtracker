@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, browserTimezone } from "../api";
+import { api, browserTimezone, setMemberToken } from "../api";
 import { ErrorBox, Screen, inputCls, primaryBtn } from "../components/Layout";
 
 /** Logo mark: three done days and today still open. */
@@ -26,8 +26,10 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Already signed in? Skip the form.
+  // Already signed in? Skip the form. (Logging in here is as the organizer, so
+  // this tab stops acting as any member whose link was opened in it.)
   useEffect(() => {
+    setMemberToken(null);
     api.me().then((m) => m && navigate("/", { replace: true }), () => {});
   }, [navigate]);
 

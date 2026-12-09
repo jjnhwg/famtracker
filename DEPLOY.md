@@ -1,9 +1,9 @@
-# Deploying Family Check-In to AWS
+# Deploying Family Check-In to AWS Lightsail
 
 ## The idea in one paragraph
 
 Right now the app runs on your laptop with `docker compose up`. Deploying means
-renting a computer from Amazon that stays on all the time (an **EC2 server**) and
+renting a computer from Amazon that stays on all the time (a **Lightsail server**) and
 running the same setup there. Think of it like moving a food truck from your
 driveway to a permanent spot. The truck (your containers) doesn't change; it just
 needs an address (a **domain**) and an open front window (**Caddy**, which handles
@@ -31,24 +31,37 @@ phone ──https──▶ Caddy (ports 80/443, the only open door)
 - A **domain name**, for example `famcheckin.com` or a subdomain of one you own.
   You can buy one in AWS Route 53 or anywhere else (Namecheap, Cloudflare, ...).
 
-## Step 1: Launch the server (EC2)
+## Step 1: Launch the server (Lightsail)
 
-AWS Console → EC2 → **Launch instance**:
+AWS Console → search **Lightsail** → **Create instance**:
 
 | Setting | Value | Why |
 |---|---|---|
+| Region | The one closest to your family | Faster pages. |
+| Platform / blueprint | **Linux/Unix** → **OS Only** → **Ubuntu 24.04 LTS** | |
+| SSH key | **Create custom key** named `famtracker`, download the `.pem` file | This is how you log in from your Mac. Keep it safe. |
+| Plan | **2 GB memory** (dual-stack, the one with a public IPv4) | Kafka + Postgres + 6 small services. 1 GB is too small. |
 | Name | `famtracker` | |
-| Image | **Ubuntu Server 24.04 LTS** (64-bit x86) | |
-| Instance type | **t3.small** (2 GB memory) | Kafka + Postgres + 6 small services. t3.micro (1 GB) is too small. |
-| Key pair | Create one, download the `.pem` file | This is how you log in. Keep it safe. |
-| Storage | **20 GB** gp3 | |
-| Security group | Allow **SSH (22) from My IP**, **HTTP (80) from anywhere**, **HTTPS (443) from anywhere** | Only the front door is open. Do NOT open 5432 or 9092. |
 
-Then give it a fixed address: EC2 → **Elastic IPs** → Allocate → Associate with
-the `famtracker` instance. (Without this, the IP changes every time the server restarts.)
+Then, on the instance's page:
 
-Cost: a t3.small is roughly $15/month, plus a few dollars for storage and the IP.
-Check current pricing in the AWS console, and set a **billing alert** (Billing → Budgets).
+1. **Static IP** (Networking tab → **Attach static IP** → create one). Without it,
+   the address changes when the server stops and starts. A static IP is free while
+   it's attached to a server.
+2. **Firewall** (Networking tab → IPv4 firewall). Lightsail starts with SSH (22)
+   and HTTP (80) open. Make it exactly:
+   - **SSH (22)**: edit it, tick *Restrict to IP address*, and enter your own IP
+     (search "what is my IP"). Lightsail's in-browser SSH button keeps working.
+   - **HTTP (80)**: anywhere.
+   - **HTTPS (443)**: **add** this rule, anywhere.
+   - Nothing else. Do NOT open 5432 or 9092.
+   - Do the same in the **IPv6 firewall**, or delete its rules if you don't use IPv6.
+3. **Automatic snapshots** (Snapshots tab → turn on). Lightsail copies the whole
+   server once a day and keeps the last 7. That's your backup if the server dies.
+
+Cost: the 2 GB plan is a flat monthly price (about $12), with the static IP
+included. Snapshots add a little per GB. Check current pricing on the Lightsail
+page, and set a **billing alert** (Billing → Budgets).
 
 ## Step 2: Point your domain at the server
 
@@ -56,12 +69,12 @@ In your domain's DNS settings, add an **A record**:
 
 | Type | Name | Value |
 |---|---|---|
-| A | `@` (or a subdomain like `checkin`) | your Elastic IP |
+| A | `@` (or a subdomain like `checkin`) | your static IP |
 
 Check it worked (can take a few minutes):
 
 ```bash
-dig +short your-domain.com    # should print your Elastic IP
+dig +short your-domain.com    # should print your static IP
 ```
 
 Do this before Step 5. Caddy needs the domain to already point at the server to get the HTTPS certificate.
@@ -72,7 +85,7 @@ From your Mac:
 
 ```bash
 chmod 400 ~/Downloads/famtracker.pem
-ssh -i ~/Downloads/famtracker.pem ubuntu@YOUR_ELASTIC_IP
+ssh -i ~/Downloads/famtracker.pem ubuntu@YOUR_STATIC_IP
 ```
 
 On the server:
@@ -149,13 +162,13 @@ prod exec postgres pg_dump -U famtracker famtracker > backup-$(date +%F).sql
 ```
 
 Copy it to your Mac with
-`scp -i ~/Downloads/famtracker.pem ubuntu@YOUR_ELASTIC_IP:~/backup-*.sql .`
+`scp -i ~/Downloads/famtracker.pem ubuntu@YOUR_STATIC_IP:~/backup-*.sql .`
 
 ## If something goes wrong
 
 | Symptom | Likely cause | Check |
 |---|---|---|
-| Site doesn't load at all | Security group missing 80/443, or DNS not pointing at the server yet | `dig +short YOUR_DOMAIN`, EC2 security group |
+| Site doesn't load at all | Firewall missing 80/443, or DNS not pointing at the server yet | `dig +short YOUR_DOMAIN`, Lightsail Networking tab (IPv4 and IPv6 firewall) |
 | Certificate / HTTPS error | DNS wasn't ready when Caddy started | `prod logs web`, then `prod restart web` |
 | Check-in works but streak doesn't update | A consumer is down or stuck | `prod ps`, `prod logs streak-service` |
 | Server very slow / containers restarting | Out of memory | `free -h`, `docker stats` |

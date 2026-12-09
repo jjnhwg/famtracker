@@ -9,7 +9,7 @@ import { paths, useSession } from "../session";
 /** Your profile (who you are, which group) and app settings like Appearance. */
 export default function Settings() {
   const session = useSession();
-  const { me, base } = session;
+  const { me } = session;
   const p = paths(session);
   const navigate = useNavigate();
   const owner = me.role === "owner";
@@ -54,7 +54,7 @@ export default function Settings() {
 
         <AppearancePicker />
 
-        {owner && !base && (
+        {owner && (
           <button
             type="button"
             onClick={signOut}

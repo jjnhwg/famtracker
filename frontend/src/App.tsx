@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import type { Me } from "./api";
-import { api, setMemberToken } from "./api";
+import { api, hasMemberToken, setMemberToken } from "./api";
 import { Screen, Spinner } from "./components/Layout";
 import CheckIn from "./pages/CheckIn";
 import Circle from "./pages/Circle";
@@ -14,7 +14,7 @@ import type { Session } from "./session";
 import { useSession } from "./session";
 
 /**
- * Signed in with a cookie (organizer, or a member who opened their link before):
+ * Everyone uses the same plain URLs (no login code in the address bar):
  *   "/"          organizer: everyone's streaks · member: their check-in
  *   "/family"    everyone's streaks (members)
  *   "/leaderboard" everyone ranked by weekly goal progress / streaks
@@ -23,19 +23,15 @@ import { useSession } from "./session";
  *   "/invite"    invite someone, copy / reset links (organizer)
  *   "/settings"  your profile + appearance (and sign out for the organizer)
  * A member's private link (the link IS the login):
- *   "/m/:token"  their check-in · "/m/:token/family" · "/m/:token/habit" · "/m/:token/settings"
+ *   "/m/:token"  signs this browser in as them, then swaps the URL for "/" so the
+ *                code never stays in the address bar or the Back history.
+ *                Old bookmarks like "/m/:token/family" land on "/family".
  */
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/m/:token" element={<MemberLink />}>
-        <Route index element={<CheckIn />} />
-        <Route path="family" element={<Circle />} />
-        <Route path="leaderboard" element={<Leaderboard />} />
-        <Route path="habit" element={<HabitSetup />} />
-        <Route path="settings" element={<Settings />} />
-      </Route>
+      <Route path="/m/:token/*" element={<MemberLink />} />
       <Route element={<SignedIn />}>
         <Route path="/" element={<Home />} />
         <Route path="/family" element={<Circle />} />
@@ -61,32 +57,47 @@ function SignedIn() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setMemberToken(null);
-    api
-      .me()
-      .then((m) => (m ? setMe(m) : navigate("/login", { replace: true })))
-      .catch((e) => setError(e instanceof Error ? e.message : "Couldn't reach the server."));
+    let cancelled = false;
+    (async () => {
+      const sentTabToken = hasMemberToken();
+      let m = await api.me();
+      // This tab's member link was reset: forget it and try the cookies instead.
+      if (!m && sentTabToken) {
+        setMemberToken(null);
+        m = await api.me();
+      }
+      if (cancelled) return;
+      if (m) setMe(m);
+      else navigate("/login", { replace: true });
+    })().catch((e) => !cancelled && setError(e instanceof Error ? e.message : "Couldn't reach the server."));
+    return () => {
+      cancelled = true;
+    };
   }, [navigate]);
 
   if (error) return <Unreachable message={error} />;
   if (!me) return <Spinner />;
-  return <Outlet context={{ me, base: "" } satisfies Session} />;
+  return <Outlet context={{ me } satisfies Session} />;
 }
 
+/** Opens a private link: the server sets the member cookie, this tab remembers who it is, then the code leaves the URL. */
 function MemberLink() {
-  const { token = "" } = useParams();
-  const [me, setMe] = useState<Me | null>(null);
+  const { token = "", "*": rest = "" } = useParams();
+  const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
-  setMemberToken(token); // set during render so the first fetch below already carries it
 
   useEffect(() => {
-    api.openLink(token).then(setMe, (e) => setError(e instanceof Error ? e.message : "This link doesn't work."));
-    return () => setMemberToken(null);
-  }, [token]);
+    api.openLink(token).then(
+      () => {
+        setMemberToken(token);
+        navigate(`/${rest}`, { replace: true }); // replace: Back can't bring the code back either
+      },
+      (e) => setError(e instanceof Error ? e.message : "This link doesn't work."),
+    );
+  }, [token, rest, navigate]);
 
   if (error) return <Unreachable message={error} />;
-  if (!me) return <Spinner />;
-  return <Outlet context={{ me, base: `/m/${token}` } satisfies Session} />;
+  return <Spinner />;
 }
 
 function Unreachable({ message }: { message: string }) {

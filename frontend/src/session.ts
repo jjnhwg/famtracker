@@ -1,10 +1,9 @@
 import { useOutletContext } from "react-router-dom";
 import type { Me } from "./api";
 
-/** Who is signed in, and the URL prefix their pages live under ("" or "/m/<token>"). */
+/** Who is signed in. Organizer and members share the same plain URLs. */
 export interface Session {
   me: Me;
-  base: string;
 }
 
 export function useSession(): Session {
@@ -15,14 +14,14 @@ export function useSession(): Session {
  * The organizer lands on the circle (everyone's streaks); members land on
  * their own check-in, like the design's "their daily check-in" screen.
  */
-export function paths({ me, base }: Session) {
+export function paths({ me }: Session) {
   const owner = me.role === "owner";
   return {
-    circle: owner ? "/" : `${base}/family`,
-    checkin: owner ? "/checkin" : base || "/",
-    leaderboard: `${base}/leaderboard`,
-    habit: `${base}/habit`,
+    circle: owner ? "/" : "/family",
+    checkin: owner ? "/checkin" : "/",
+    leaderboard: "/leaderboard",
+    habit: "/habit",
     invite: "/invite",
-    settings: `${base}/settings`,
+    settings: "/settings",
   };
 }
