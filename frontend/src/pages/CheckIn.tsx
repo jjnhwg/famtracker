@@ -97,6 +97,7 @@ export default function CheckIn() {
             onRest={(h) => send(() => api.skip(h.key, onBehalf), `Rest day for ${mine ? "you" : subject.name}`, null)}
             habitHref={habitHref}
             addHref={canAdd ? addHref : undefined}
+            homeHref={p.circle}
           />
         ) : (
         <div className="flex flex-col gap-[22px]">
@@ -138,6 +139,7 @@ export default function CheckIn() {
                 habitHref={habitHref}
               />
               {receipt && <Receipt {...receipt} />}
+              {status === "done" && <HomeLink href={p.circle} />}
               {canAdd && <AddHabitLink href={addHref} />}
             </section>
           ) : (
@@ -388,6 +390,7 @@ function MultiHabits({
   onRest,
   habitHref,
   addHref,
+  homeHref,
 }: {
   habits: UserHabit[];
   subject: MemberSummary;
@@ -404,6 +407,7 @@ function MultiHabits({
   onRest: (h: UserHabit) => void;
   habitHref: string;
   addHref?: string;
+  homeHref: string;
 }) {
   const n = habits.filter((h) => statusOf(h.key) !== "pending").length;
   const allDone = n === habits.length;
@@ -459,6 +463,7 @@ function MultiHabits({
       ))}
 
       {receipt && <Receipt {...receipt} />}
+      {allDone && <HomeLink href={homeHref} />}
       {addHref && <AddHabitLink href={addHref} />}
     </div>
   );
@@ -539,6 +544,15 @@ function HabitCard({
 
       <MoreOptions habit={habit} busy={busy} status={status} onLog={onLog} onUndo={onUndo} onRest={onRest} habitHref={habitHref} />
     </section>
+  );
+}
+
+/** After checking in: back to the family's home screen. */
+function HomeLink({ href }: { href: string }) {
+  return (
+    <Link to={href} className={`${primaryBtn} w-full`}>
+      Back to home
+    </Link>
   );
 }
 
