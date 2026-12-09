@@ -143,7 +143,22 @@ prod logs -f streak-service
 
 ## Everyday tasks
 
-**Deploy a new version** (after pushing to GitHub):
+**Deploy a new version** (after pushing to GitHub). From your Mac, in one step:
+
+```bash
+scripts/deploy.sh
+```
+
+It needs a `.env.deploy` file in the repo root once (it's gitignored):
+
+```bash
+DEPLOY_HOST=YOUR_STATIC_IP
+DEPLOY_DOMAIN=YOUR_DOMAIN
+DEPLOY_KEY=~/Downloads/famtracker.pem
+```
+
+It checks `main` is pushed, pulls and rebuilds on the server, then waits for the
+health check. To do the same by hand on the server:
 
 ```bash
 cd ~/famtracker && git pull
