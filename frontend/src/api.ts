@@ -215,6 +215,15 @@ export function isPreset(key: HabitKey): key is PresetKey {
   return HABITS.some((h) => h.key === key);
 }
 
+/** Same cleanup the API does, so "  Walk " is the built-in walk and the preview matches what's saved. */
+export function normalizeHabitName(raw: string): string {
+  const v = raw.split(/\s+/).filter(Boolean).join(" ");
+  return isPreset(v.toLowerCase()) ? v.toLowerCase() : v;
+}
+
+/** Tap-to-pick units for a habit you make; anything else can be typed. */
+export const UNIT_CHIPS = ["minutes", "pages", "reps"];
+
 /** Label, unit and quick amounts for any habit; custom ones derive theirs from the unit and target. */
 export function habitInfo(key: HabitKey, unit?: string, target?: number) {
   const preset = HABITS.find((h) => h.key === key);
