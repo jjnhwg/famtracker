@@ -197,7 +197,7 @@ export default function HabitSetup() {
           <section className="flex flex-col gap-2.5">
             <h2 className="text-sm font-semibold">How your family sees {mine ? "you" : subject.name}</h2>
             <div className="flex items-center gap-3 rounded-[18px] border border-line bg-surface px-4 py-3.5">
-              <Avatar name={subject.name} dark={mine} />
+              <Avatar name={subject.name} face={subject.face} dark={mine} />
               <div className="min-w-0 flex-grow">
                 <div className="font-semibold">{subject.name}</div>
                 <div className="truncate text-sm text-muted">{amount && key ? habitLabel({ key, target: amount, unit }) : "…"}</div>

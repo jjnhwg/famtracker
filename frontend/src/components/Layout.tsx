@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { asFace, FaceSvg } from "./Face";
 import { BackIcon } from "./Icons";
 
 export function Page({
@@ -53,7 +54,22 @@ function avatarBg(name: string): string {
   return AVATAR_BG[h % AVATAR_BG.length];
 }
 
-export function Avatar({ name, size = "md", dark = false }: { name: string; size?: "sm" | "md" | "lg" | "xl"; dark?: boolean }) {
+const AVATAR_PX = { sm: 32, md: 40, lg: 44, xl: 72 };
+
+/** Their built face when they have one ("Build your face"), otherwise their initial. */
+export function Avatar({
+  name,
+  face,
+  size = "md",
+  dark = false,
+}: {
+  name: string;
+  face?: unknown;
+  size?: "sm" | "md" | "lg" | "xl";
+  dark?: boolean;
+}) {
+  const built = asFace(face);
+  if (built) return <FaceSvg face={built} size={AVATAR_PX[size]} />;
   const s = { sm: "h-8 w-8 text-sm", md: "h-10 w-10 text-base", lg: "h-11 w-11 text-base", xl: "h-[72px] w-[72px] font-display text-[30px]" }[size];
   return (
     <div

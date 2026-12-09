@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import type { DayStatus, HabitKey, MemberSummary, Published, UserHabit } from "../api";
-import { MAX_HABITS, api, forHabit, habitInfo, habitLabel, isYesNo, habitPast, habitQuestion, habitsOf, lastSevenDays } from "../api";
+import type { DayKind, DayLog, DayStatus, HabitKey, MemberSummary, Published, UserHabit } from "../api";
+import { MAX_HABITS, amountText, api, forHabit, habitInfo, habitLabel, isYesNo, habitPast, habitQuestion, habitsOf, lastSevenDays, restReason } from "../api";
 import { HabitIcon, WeekDots } from "../components/Habit";
 import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, inputCls, primaryBtn } from "../components/Layout";
@@ -72,6 +72,27 @@ export default function CheckIn() {
       { key: h.key, today: "pending" },
     );
 
+  /** Change an earlier day: done (with its whole amount), a rest day, or not done. */
+  const editDay = (h: UserHabit, date: string, to: DayEdit, was: DayKind) => {
+    const day = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" });
+    const whose = mine ? "" : ` for ${subject.name}`;
+    if (to.kind === "done")
+      return send(
+        () => api.checkIn(h.key, to.amount, onBehalf, h.unit, { date, replace: true }),
+        `${day}: ${habitPast(h.key, to.amount, mine ? "You" : subject.name, h.unit)}`,
+        null,
+      );
+    if (to.kind === "missed") return send(() => api.undo(h.key, onBehalf, date), `Cleared ${day}${whose}`, null);
+    return send(
+      async () => {
+        if (was === "done") await api.undo(h.key, onBehalf, date); // a done day stays done otherwise
+        return api.skip(h.key, onBehalf, date);
+      },
+      `${day} is now a rest day${whose}`,
+      null,
+    );
+  };
+
   const others = summary.members.filter((m) => m.userId !== subject.userId);
   const multi = habits.length > 1;
   const addHref = `${p.habit}?add=1${forId ? `&for=${forId}` : ""}`;
@@ -94,7 +115,8 @@ export default function CheckIn() {
             receipt={receipt}
             onLog={logAmount}
             onUndo={undo}
-            onRest={(h) => send(() => api.skip(h.key, onBehalf), `Rest day for ${mine ? "you" : subject.name}`, null)}
+            onRest={(h, reason) => send(() => api.skip(h.key, onBehalf, undefined, reason), `Rest day for ${mine ? "you" : subject.name}`, null)}
+            onEditDay={editDay}
             habitHref={habitHref}
             addHref={canAdd ? addHref : undefined}
             homeHref={p.circle}
@@ -127,6 +149,7 @@ export default function CheckIn() {
           {habit ? (
             <section className="flex flex-col items-center gap-5 lg:rounded-[24px] lg:border lg:border-line lg:bg-surface lg:py-12">
               <BigButton status={status} busy={busy} onTap={() => logAmount(habit, habit.target)} />
+              {status === "rest" && <RestNote reason={restReason(subject, habit.key, summary.today)} />}
               {sendError && <div className="w-full max-w-sm"><ErrorBox message={sendError} /></div>}
               <MoreOptions
                 key={`${habit.key}-${subject.userId}`}
@@ -135,8 +158,9 @@ export default function CheckIn() {
                 status={status}
                 onLog={(n) => logAmount(habit, n)}
                 onUndo={() => undo(habit)}
-                onRest={() => send(() => api.skip(habit.key, onBehalf), `Rest day for ${mine ? "you" : subject.name}`, null)}
+                onRest={(reason) => send(() => api.skip(habit.key, onBehalf, undefined, reason), `Rest day for ${mine ? "you" : subject.name}`, null)}
                 habitHref={habitHref}
+                past={{ m: view, today: summary.today, onEdit: (date, to, was) => editDay(habit, date, to, was) }}
               />
               {receipt && <Receipt {...receipt} />}
               {status === "done" && <HomeLink href={p.circle} />}
@@ -218,16 +242,20 @@ function MoreOptions({
   onUndo,
   onRest,
   habitHref,
+  past,
 }: {
   habit: UserHabit;
   busy: boolean;
   status: DayStatus;
   onLog: (n: number) => void;
   onUndo: () => void;
-  onRest: () => void;
+  onRest: (reason?: string) => void;
   habitHref: string;
+  past: PastProps;
 }) {
   const [open, setOpen] = useState(false);
+  const [resting, setResting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [custom, setCustom] = useState("");
   const info = habitInfo(habit.key, habit.unit, habit.target);
   const amounts = info.amounts;
@@ -256,14 +284,28 @@ function MoreOptions({
           </button>
         )}
         {status === "pending" && (
-          <button type="button" onClick={onRest} disabled={busy} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip disabled:opacity-40">
+          <button type="button" onClick={() => setResting((o) => !o)} aria-expanded={resting} disabled={busy} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip disabled:opacity-40">
             Take a rest day
           </button>
         )}
+        <button type="button" onClick={() => setEditing((o) => !o)} aria-expanded={editing} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip">
+          Edit past days
+        </button>
         <Link to={habitHref} className="rounded-lg px-2 py-2.5 text-muted underline active:bg-chip">
           Change habit
         </Link>
       </div>
+      {resting && status === "pending" && (
+        <RestForm
+          busy={busy}
+          onCancel={() => setResting(false)}
+          onSubmit={(reason) => {
+            onRest(reason);
+            setResting(false);
+          }}
+        />
+      )}
+      {editing && <PastDays habit={habit} busy={busy} {...past} />}
       {open && (
         <div className="flex w-full flex-col gap-2 rounded-[18px] border border-line bg-surface p-3.5">
           <div className="grid grid-cols-4 gap-2">
@@ -359,7 +401,7 @@ function FamilyFace({ m, isMe }: { m: MemberSummary; isMe: boolean }) {
   return (
     <li className="flex flex-col items-center gap-1.5" aria-label={label}>
       <div className="relative" aria-hidden="true">
-        <Avatar name={m.name} size="lg" />
+        <Avatar name={m.name} face={m.face} size="lg" />
         {m.today !== "pending" && (
           <div className="absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-paper bg-done text-[9px] text-on-done">
             {m.today === "done" ? <CheckIcon size={10} strokeWidth={4} /> : "z"}
@@ -388,6 +430,7 @@ function MultiHabits({
   onLog,
   onUndo,
   onRest,
+  onEditDay,
   habitHref,
   addHref,
   homeHref,
@@ -404,7 +447,8 @@ function MultiHabits({
   receipt: { p: Published; text: string; synced: boolean } | null;
   onLog: (h: UserHabit, n: number) => void;
   onUndo: (h: UserHabit) => void;
-  onRest: (h: UserHabit) => void;
+  onRest: (h: UserHabit, reason?: string) => void;
+  onEditDay: (h: UserHabit, date: string, to: DayEdit, was: DayKind) => void;
   habitHref: string;
   addHref?: string;
   homeHref: string;
@@ -457,7 +501,8 @@ function MultiHabits({
           busy={busy}
           onLog={(amt) => onLog(h, amt)}
           onUndo={() => onUndo(h)}
-          onRest={() => onRest(h)}
+          onRest={(reason) => onRest(h, reason)}
+          onEditDay={(date, to, was) => onEditDay(h, date, to, was)}
           habitHref={habitHref}
         />
       ))}
@@ -478,16 +523,18 @@ function HabitCard({
   onLog,
   onUndo,
   onRest,
+  onEditDay,
   habitHref,
 }: {
   habit: UserHabit;
-  m: MemberSummary; // already seen through this habit (forHabit)
+  m: MemberSummary & { log?: DayLog }; // already seen through this habit (forHabit)
   status: DayStatus;
   today: string;
   busy: boolean;
   onLog: (n: number) => void;
   onUndo: () => void;
-  onRest: () => void;
+  onRest: (reason?: string) => void;
+  onEditDay: PastProps["onEdit"];
   habitHref: string;
 }) {
   // Before the Streak Service catches up, count today in (or back out) already.
@@ -527,8 +574,11 @@ function HabitCard({
           {busy ? "Saving…" : "Done today"}
         </button>
       ) : status === "rest" ? (
-        <div role="status" className="flex h-14 items-center justify-center rounded-2xl bg-chip text-[17px] font-bold text-muted">
-          Rest day · streak is safe
+        <div className="flex flex-col gap-2">
+          <div role="status" className="flex h-14 items-center justify-center rounded-2xl bg-chip text-[17px] font-bold text-muted">
+            Rest day · streak is safe
+          </div>
+          <RestNote reason={m.log?.notes?.[today]} />
         </div>
       ) : (
         <button
@@ -542,9 +592,60 @@ function HabitCard({
         </button>
       )}
 
-      <MoreOptions habit={habit} busy={busy} status={status} onLog={onLog} onUndo={onUndo} onRest={onRest} habitHref={habitHref} />
+      <MoreOptions
+        habit={habit}
+        busy={busy}
+        status={status}
+        onLog={onLog}
+        onUndo={onUndo}
+        onRest={onRest}
+        habitHref={habitHref}
+        past={{ m, today, onEdit: onEditDay }}
+      />
     </section>
   );
+}
+
+/** "Why the rest day?" Optional: the family sees it next to the rest day. */
+function RestForm({ busy, onSubmit, onCancel }: { busy: boolean; onSubmit: (reason: string) => void; onCancel: () => void }) {
+  const [reason, setReason] = useState("");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit(reason);
+      }}
+      className="flex w-full flex-col gap-2.5 rounded-[18px] border border-line bg-surface p-3.5 text-left"
+    >
+      <label htmlFor="rest-reason" className="text-[15px] font-semibold">
+        Why are you taking a rest day?
+      </label>
+      <textarea
+        id="rest-reason"
+        className={`${inputCls.replace("h-[52px]", "h-[84px]")} resize-none py-2.5 text-[15px]`}
+        maxLength={200}
+        placeholder="Sore knees, busy day, feeling sick…"
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        autoFocus
+      />
+      <div className="text-[13px] text-muted">Optional. Your family will see this.</div>
+      <div className="flex gap-2">
+        <button type="button" onClick={onCancel} className="h-11 flex-1 rounded-[14px] border border-field text-[15px] font-semibold active:bg-chip">
+          Cancel
+        </button>
+        <button disabled={busy} className="h-11 flex-1 rounded-[14px] bg-done text-[15px] font-semibold text-on-done disabled:opacity-40">
+          {busy ? "Saving…" : "Take rest day"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The reason given for today's rest day, if any. */
+function RestNote({ reason }: { reason?: string }) {
+  if (!reason) return null;
+  return <p className="text-center text-sm italic text-muted">“{reason}”</p>;
 }
 
 /** After checking in: back to the family's home screen. */
@@ -574,5 +675,159 @@ function Receipt({ text }: { p: Published; text: string; synced: boolean }) {
     <div className="flex flex-col items-center text-center text-[12px]" aria-live="polite">
       <span className="font-semibold text-muted">{text}</span>
     </div>
+  );
+}
+
+// ---- editing earlier days
+
+/** What an earlier day becomes: done (its whole amount), a rest day, or not done. */
+type DayEdit = { kind: "done"; amount: number } | { kind: "rest" } | { kind: "missed" };
+
+interface PastProps {
+  m: MemberSummary & { log?: DayLog }; // seen through this habit (forHabit)
+  today: string;
+  onEdit: (date: string, to: DayEdit, was: DayKind) => void;
+}
+
+/** The 6 days before today, newest first; tap one to change it. */
+function PastDays({ habit, busy, m, today, onEdit }: PastProps & { habit: UserHabit; busy: boolean }) {
+  const [openDate, setOpenDate] = useState<string | null>(null);
+  const days = lastSevenDays(m, today).filter((d) => d.date !== today).reverse();
+  return (
+    <ul className="flex w-full flex-col gap-1.5 rounded-[18px] border border-line bg-surface p-2" aria-label="Past days">
+      {days.map((d) => (
+        <PastDay
+          key={d.date}
+          habit={habit}
+          date={d.date}
+          kind={d.kind}
+          amount={m.log?.amounts?.[d.date]}
+          busy={busy}
+          open={openDate === d.date}
+          onToggle={() => setOpenDate((o) => (o === d.date ? null : d.date))}
+          onEdit={(to) => {
+            onEdit(d.date, to, d.kind);
+            setOpenDate(null);
+          }}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function PastDay({
+  habit,
+  date,
+  kind,
+  amount,
+  busy,
+  open,
+  onToggle,
+  onEdit,
+}: {
+  habit: UserHabit;
+  date: string;
+  kind: DayKind;
+  amount?: number;
+  busy: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onEdit: (to: DayEdit) => void;
+}) {
+  const [custom, setCustom] = useState("");
+  const info = habitInfo(habit.key, habit.unit, habit.target);
+  const yesNo = isYesNo(habit);
+  const name = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const status =
+    kind === "done"
+      ? amount && !yesNo
+        ? `Done · ${amountText(habit.key, amount, habit.unit)}`
+        : "Done"
+      : kind === "rest"
+        ? "Rest day"
+        : "Not done";
+  const choice = "min-h-[44px] rounded-[14px] border border-field px-3 text-[15px] font-semibold active:bg-chip disabled:opacity-50";
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const n = parseInt(custom, 10);
+    if (n > 0 && n <= 1440) {
+      onEdit({ kind: "done", amount: n });
+      setCustom("");
+    }
+  }
+
+  return (
+    <li className="flex flex-col">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex min-h-[48px] items-center justify-between gap-3 rounded-[12px] px-3 text-left active:bg-chip"
+      >
+        <span className="text-[15px] font-semibold">{name}</span>
+        <span className="flex items-center gap-2 text-sm text-muted">
+          {kind === "done" && <CheckIcon size={14} strokeWidth={3} className="text-done" />}
+          {status}
+        </span>
+      </button>
+      {open && (
+        <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
+          {yesNo ? (
+            kind !== "done" && (
+              <button type="button" disabled={busy} onClick={() => onEdit({ kind: "done", amount: 1 })} className={`${choice} bg-done text-on-done`}>
+                I did it
+              </button>
+            )
+          ) : (
+            <>
+              <div className="grid grid-cols-4 gap-2">
+                {info.amounts.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={kind === "done" && amount === n}
+                    onClick={() => onEdit({ kind: "done", amount: n })}
+                    className={`flex min-h-[48px] flex-col items-center justify-center rounded-[14px] border font-display text-lg font-semibold active:bg-chip disabled:opacity-50 ${
+                      kind === "done" && amount === n ? "border-done bg-done text-on-done" : "border-field"
+                    }`}
+                  >
+                    {n}
+                    <span className="font-sans text-[11px] font-medium opacity-70">{info.unit}</span>
+                  </button>
+                ))}
+              </div>
+              <form onSubmit={submit} className="flex gap-2">
+                <input
+                  className={`${inputCls} h-11 flex-1 text-[15px]`}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  placeholder={`Other (${info.unit})`}
+                  value={custom}
+                  onChange={(e) => setCustom(e.target.value.replace(/\D/g, ""))}
+                  aria-label={`Other amount in ${info.unit} for ${name}`}
+                />
+                <button disabled={busy || !custom} className="h-11 rounded-[14px] bg-done px-4 text-[15px] font-semibold text-on-done disabled:opacity-40">
+                  Save
+                </button>
+              </form>
+            </>
+          )}
+          <div className="flex gap-2">
+            {kind !== "rest" && (
+              <button type="button" disabled={busy} onClick={() => onEdit({ kind: "rest" })} className={`${choice} flex-1`}>
+                Rest day
+              </button>
+            )}
+            {kind !== "missed" && (
+              <button type="button" disabled={busy} onClick={() => onEdit({ kind: "missed" })} className={`${choice} flex-1`}>
+                Didn’t do it
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </li>
   );
 }

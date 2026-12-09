@@ -6,6 +6,8 @@
 // The consumer services update Postgres a moment later, which is why the UI
 // re-reads the summary shortly after each write.
 
+import type { FaceSpec } from "./components/Face";
+
 /** A built-in habit, or the name of one someone made up ("Stretch", "Practice piano"). */
 export type PresetKey = "walk" | "reading" | "water";
 export type HabitKey = string;
@@ -23,6 +25,23 @@ export interface Me {
   role: Role;
   familyId: string;
   familyName: string;
+  /** The face they built (components/Face.tsx); null: show their initial. */
+  face?: FaceSpec | null;
+}
+
+/** One of your group profiles that this phone (or your account) can switch to. */
+export interface Group {
+  userId: string;
+  name: string;
+  familyId: string;
+  familyName: string;
+  active: boolean;
+}
+
+export interface Groups {
+  hasAccount: boolean;
+  email: string | null;
+  groups: Group[];
 }
 
 export interface Member {
@@ -30,6 +49,7 @@ export interface Member {
   name: string;
   role: Role;
   timezone: string;
+  face?: FaceSpec | null;
   link?: string; // only the organizer sees links
 }
 
@@ -48,16 +68,27 @@ export interface Streak {
   lastDate: string | null;
 }
 
+/** The last 7 days as logged, by ISO date ("2026-12-08"). Missing: not logged. */
+export interface DayLog {
+  days?: Record<string, "done" | "rest">; // left out for streaks saved before day history was kept
+  amounts?: Record<string, number>;
+  /** Why a day was a rest day, when they said. */
+  notes?: Record<string, string>;
+}
+
+export type HabitStreak = Streak & DayLog & { today: DayStatus };
+
 export interface MemberSummary {
   userId: string;
   name: string;
   role: Role;
+  face?: FaceSpec | null;
   /** Overall, for ranking people: their longest current habit streak. */
   streak: Streak;
   /** Overall: "done" once every habit is covered today. */
   today: DayStatus;
   /** Each habit's own streak and today (older APIs leave it out). */
-  streaks?: Partial<Record<HabitKey, Streak & { today: DayStatus }>>;
+  streaks?: Partial<Record<HabitKey, HabitStreak>>;
   week: Partial<Record<HabitKey, number>>;
   goals: Partial<Record<HabitKey, number>>;
   units?: Partial<Record<HabitKey, string>>; // custom habits' units (older APIs leave it out)
@@ -68,6 +99,14 @@ export interface Summary {
   today: string;
   weekOf: string;
   members: MemberSummary[];
+}
+
+/** One person's last few weeks, per habit, starting on a Monday ("from"). */
+export interface History {
+  userId: string;
+  today: string;
+  from: string;
+  habits: Partial<Record<HabitKey, DayLog>>;
 }
 
 /** The API's 202 receipt: the event is safely in Kafka at this partition/offset. */
@@ -183,7 +222,13 @@ export const api = {
     request<Me>("POST", "/auth/signup", b),
   login: (b: { email: string; password: string }) => request<Me>("POST", "/auth/login", b),
   logout: () => request<{ ok: true }>("POST", "/auth/logout"),
-  openLink: (token: string) => request<Me>("GET", `/m/${encodeURIComponent(token)}`),
+  /** offerAccount: this phone now has 2+ groups and no account, so offer one. */
+  openLink: (token: string) => request<Me & { offerAccount: boolean }>("GET", `/m/${encodeURIComponent(token)}`),
+  groups: () => request<Groups>("GET", "/groups"),
+  switchGroup: (userId: string) => request<Me & { token: string }>("POST", "/groups/switch", { userId }),
+  setFace: (face: FaceSpec) => request<Me>("PUT", "/me/face", face),
+  clearFace: () => request<Me>("DELETE", "/me/face"),
+  createAccount: (b: { email: string; password: string }) => request<{ ok: true; email: string }>("POST", "/accounts", b),
 
   family: (id: string) => request<Family>("GET", `/families/${id}`),
   addMember: (familyId: string, b: { name: string; timezone?: string }) =>
@@ -192,13 +237,18 @@ export const api = {
 
   // ---- read side (what the consumers saved)
   summary: (familyId: string) => request<Summary>("GET", `/families/${familyId}/summary`),
+  history: (familyId: string, userId: string) =>
+    request<History>("GET", `/families/${familyId}/members/${encodeURIComponent(userId)}/history`),
 
   // ---- write side (→ Kafka)
-  checkIn: (habit: HabitKey, amount: number, userId?: string, unit?: string) =>
-    publish("/checkins", { habit, amount, userId, unit: isPreset(habit) ? undefined : unit }),
-  skip: (habit: HabitKey, userId?: string) => publish("/skips", { habit, userId }),
-  /** Take back today's check-ins and rest day for this habit. */
-  undo: (habit: HabitKey, userId?: string) => publish("/undos", { habit, userId }),
+  /** date: an earlier day (editing it). replace: this is that day's whole amount, not added to it. */
+  checkIn: (habit: HabitKey, amount: number, userId?: string, unit?: string, edit?: { date: string; replace?: boolean }) =>
+    publish("/checkins", { habit, amount, userId, unit: isPreset(habit) ? undefined : unit, ...edit }),
+  /** reason: why they're resting, shown to the family (optional). */
+  skip: (habit: HabitKey, userId?: string, date?: string, reason?: string) =>
+    publish("/skips", { habit, userId, date, reason: reason?.trim() || undefined }),
+  /** Take back a day's check-ins and rest day for this habit (default: today). */
+  undo: (habit: HabitKey, userId?: string, date?: string) => publish("/undos", { habit, userId, date }),
   setGoal: (habit: HabitKey, dailyTarget: number, userId?: string, unit?: string) =>
     publish("/goals", { habit, dailyTarget, userId, unit: isPreset(habit) ? undefined : unit }),
 };
@@ -323,14 +373,20 @@ export function habitPast(key: HabitKey, n: number, who: string, unit?: string):
  * streak card and week dots show that habit alone. Older APIs without
  * per-habit streaks fall back to the person's overall numbers.
  */
-export function forHabit(m: MemberSummary, key: HabitKey): MemberSummary {
+export function forHabit(m: MemberSummary, key: HabitKey): MemberSummary & { log?: DayLog } {
   if (!m.streaks) return m;
   const s = m.streaks[key];
-  return { ...m, streak: s ?? { current: 0, best: 0, lastDate: null }, today: s?.today ?? "pending" };
+  return { ...m, streak: s ?? { current: 0, best: 0, lastDate: null }, today: s?.today ?? "pending", log: s ?? { days: {} } };
 }
 
 /** Up to 3 habits each, so it stays easy. */
 export const MAX_HABITS = 3;
+
+/** Why this habit is a rest day today, if they said. */
+export function restReason(m: MemberSummary, key: HabitKey, today: string): string | undefined {
+  const s = m.streaks?.[key];
+  return s?.today === "rest" ? s.notes?.[today] : undefined;
+}
 
 /** How many of the member's habits are covered (done or rest) today. */
 export function habitsCovered(m: MemberSummary): { covered: number; total: number } {
@@ -343,18 +399,26 @@ export function habitsCovered(m: MemberSummary): { covered: number; total: numbe
 
 export type DayKind = "done" | "rest" | "missed" | "pending";
 
-function addDays(iso: string, n: number): string {
+export function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T12:00:00`);
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /**
- * Reconstructed from the streak (current run + last day): the run's days are
+ * The days as logged, when the API sends them (m.log.days). Otherwise
+ * reconstructed from the streak (current run + last day): the run's days are
  * done, today is pending until checked in, and everything else counts as missed.
- * There's no per-day history table yet, so days before a broken streak are a best guess.
  */
-export function lastSevenDays(m: MemberSummary, today: string): { date: string; label: string; kind: DayKind }[] {
+export function lastSevenDays(m: MemberSummary & { log?: DayLog }, today: string): { date: string; label: string; kind: DayKind }[] {
+  const logged = m.log?.days;
+  if (logged) {
+    return [6, 5, 4, 3, 2, 1, 0].map((i) => {
+      const date = addDays(today, -i);
+      const label = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "narrow" });
+      return { date, label, kind: date === today ? m.today : (logged[date] ?? "missed") };
+    });
+  }
   const { current, lastDate } = m.streak;
   const start = lastDate && current > 0 ? addDays(lastDate, -(current - 1)) : lastDate;
   const out = [];

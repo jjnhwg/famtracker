@@ -11,7 +11,7 @@ export function SettingsButton() {
   const session = useSession();
   return (
     <Link to={paths(session).settings} aria-label="Profile and settings" className="flex h-11 w-11 items-center justify-center rounded-full active:bg-chip">
-      <Avatar name={session.me.name} size="sm" dark />
+      <Avatar name={session.me.name} face={session.me.face} size="sm" dark />
     </Link>
   );
 }
@@ -62,7 +62,7 @@ export function Shell({ active, children }: { active: Tab; children: ReactNode }
           aria-current={active === "settings" ? "page" : undefined}
           className={`mt-auto flex items-center gap-2.5 rounded-[14px] border bg-surface p-3 hover:bg-chip ${active === "settings" ? "border-ink" : "border-line"}`}
         >
-          <Avatar name={me.name} size="sm" dark />
+          <Avatar name={me.name} face={me.face} size="sm" dark />
           <div className="min-w-0 flex-grow">
             <div className="truncate text-sm font-semibold">{me.name}</div>
             <div className="text-[12px] text-muted">{owner ? "Organizer" : "Member"} · Settings</div>

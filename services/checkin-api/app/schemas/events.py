@@ -20,6 +20,8 @@ class CheckInRequest(ClientEvent):
     amount: int = Field(gt=0, le=1440)
     unit: Unit = None  # custom habits only (built-ins have a fixed unit)
     userId: str | None = None  # organizer only: log for a family member
+    date: Date | None = None  # default: today. An earlier day: editing it
+    replace: bool = False  # True: this is the day's whole amount, not added to it
 
 
 class SkipRequest(ClientEvent):
@@ -30,8 +32,9 @@ class SkipRequest(ClientEvent):
 
 
 class UndoRequest(ClientEvent):
-    """Take back today's answer for a habit: its check-ins and its rest day."""
+    """Take back a day's answer for a habit: its check-ins and its rest day."""
     habit: Habit
+    date: Date | None = None  # default: today
     userId: str | None = None
 
 
