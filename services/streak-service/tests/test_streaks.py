@@ -1,140 +1,131 @@
 from datetime import date
 
-from streaks import Streak, apply_checkin, apply_skip
+from streaks import DONE, REST, Streak, checked_in, days_from, skipped, streak_from, undone
 
 NOV = lambda d: date(2026, 11, d)  # noqa: E731
+
+
+def log(*steps, days=None):
+    """Apply steps like ("in", 3), ("skip", 4), ("undo", 3) in order; return the streak."""
+    days = dict(days or {})
+    for what, d in steps:
+        days = {"in": checked_in, "skip": skipped, "undo": undone}[what](days, NOV(d))
+    return streak_from(days)
 
 
 # ---------------------------------------------------------- check-ins ----
 
 def test_first_checkin_starts_at_one():
-    assert apply_checkin(None, NOV(1)) == Streak(1, 1, NOV(1))
+    assert log(("in", 1)) == Streak(1, 1, NOV(1))
 
 
-def test_next_day_adds_one():
-    assert apply_checkin(Streak(4, 6, NOV(28)), NOV(29)) == Streak(5, 6, NOV(29))
-
-
-def test_new_best():
-    assert apply_checkin(Streak(6, 6, NOV(28)), NOV(29)) == Streak(7, 7, NOV(29))
+def test_days_in_a_row_add_up():
+    assert log(("in", 27), ("in", 28), ("in", 29)) == Streak(3, 3, NOV(29))
 
 
 def test_same_day_twice_counts_once():
-    s = apply_checkin(None, NOV(29))
-    for _ in range(7):  # 8 walks on one day
-        s = apply_checkin(s, NOV(29))
-    assert s == Streak(1, 1, NOV(29))
+    assert log(*[("in", 29)] * 8) == Streak(1, 1, NOV(29))
 
 
 def test_gap_resets_to_one_but_keeps_best():
-    assert apply_checkin(Streak(5, 9, NOV(20)), NOV(23)) == Streak(1, 9, NOV(23))
-
-
-def test_late_event_for_an_older_day_changes_nothing():
-    prev = Streak(5, 9, NOV(29))
-    assert apply_checkin(prev, NOV(27)) == prev
+    assert log(("in", 20), ("in", 21), ("in", 23)) == Streak(1, 2, NOV(23))
 
 
 def test_month_boundary():
-    assert apply_checkin(Streak(3, 3, NOV(30)), date(2026, 12, 1)) == Streak(4, 4, date(2026, 12, 1))
+    assert streak_from({NOV(30): DONE, date(2026, 12, 1): DONE}) == Streak(2, 2, date(2026, 12, 1))
+
+
+def test_nothing_logged_is_no_streak():
+    assert streak_from({}) is None
 
 
 # -------------------------------------------------------------- skips ----
 
 def test_skip_keeps_streak_alive_without_adding():
-    s = apply_skip(Streak(4, 6, NOV(10)), NOV(11))
-    assert (s.current, s.best, s.last_date, s.last_was_skip) == (4, 6, NOV(11), True)
-    # walk the day after the rest day → streak continues
-    assert apply_checkin(s, NOV(12)) == Streak(5, 6, NOV(12))
+    s = log(("in", 9), ("in", 10), ("skip", 11))
+    assert s == Streak(2, 2, NOV(11), last_was_skip=True)
+    assert log(("in", 9), ("in", 10), ("skip", 11), ("in", 12)) == Streak(3, 3, NOV(12))
 
 
 def test_two_rest_days_in_a_row_still_bridge():
-    s = apply_skip(apply_skip(Streak(4, 6, NOV(10)), NOV(11)), NOV(12))
-    assert apply_checkin(s, NOV(13)).current == 5
+    assert log(("in", 10), ("skip", 11), ("skip", 12), ("in", 13)).current == 2
 
 
 def test_skip_after_a_gap_means_streak_was_already_broken():
-    s = apply_skip(Streak(4, 6, NOV(10)), NOV(13))
-    assert (s.current, s.best) == (0, 6)
-    assert apply_checkin(s, NOV(14)).current == 1
+    s = log(("in", 9), ("in", 10), ("skip", 13))
+    assert (s.current, s.best) == (0, 2)
+    assert log(("in", 9), ("in", 10), ("skip", 13), ("in", 14)).current == 1
 
 
-def test_skip_for_a_day_already_walked_changes_nothing():
-    prev = Streak(4, 6, NOV(10))
-    assert apply_skip(prev, NOV(10)) == prev
+def test_skip_for_a_day_already_done_keeps_it_done():
+    assert log(("in", 10), ("skip", 10)) == Streak(1, 1, NOV(10))
 
 
-def test_walked_anyway_on_a_skipped_day_counts():
-    s = apply_skip(Streak(4, 6, NOV(10)), NOV(11))
-    assert apply_checkin(s, NOV(11)) == Streak(5, 6, NOV(11))
+def test_did_it_anyway_on_a_rest_day_counts():
+    assert log(("in", 10), ("skip", 11), ("in", 11)) == Streak(2, 2, NOV(11))
 
 
 def test_first_event_ever_is_a_skip():
-    s = apply_skip(None, NOV(1))
-    assert (s.current, s.best) == (0, 0)
-    assert apply_checkin(s, NOV(2)).current == 1
+    assert log(("skip", 1)).current == 0
+    assert log(("skip", 1), ("in", 2)).current == 1
 
 
 # --------------------------------------------------------------- undo ----
 
-from streaks import UNKNOWN, apply_undo, remember_before  # noqa: E402
-
-
-def checkin(prev, day):
-    return remember_before(prev, apply_checkin(prev, day))
-
-
-def skip(prev, day):
-    return remember_before(prev, apply_skip(prev, day))
-
-
-def test_undo_todays_checkin_restores_yesterday():
-    yesterday = checkin(checkin(None, NOV(27)), NOV(28))
-    today = checkin(yesterday, NOV(29))
-    assert today == Streak(3, 3, NOV(29))
-    assert apply_undo(today, NOV(29)) == Streak(2, 2, NOV(28))
+def test_undo_today_restores_yesterday():
+    assert log(("in", 27), ("in", 28), ("in", 29), ("undo", 29)) == Streak(2, 2, NOV(28))
 
 
 def test_undo_also_takes_back_a_new_best():
-    prev = Streak(4, 4, NOV(28))
-    assert apply_undo(checkin(prev, NOV(29)), NOV(29)).best == 4
+    assert log(("in", 28), ("in", 29), ("undo", 29)).best == 1
 
 
-def test_undo_the_very_first_day_removes_the_streak():
-    assert apply_undo(checkin(None, NOV(29)), NOV(29)) is None
+def test_undo_the_only_day_leaves_nothing():
+    assert log(("in", 29), ("undo", 29)) is None
 
 
-def test_undo_a_rest_day():
-    prev = Streak(4, 6, NOV(28))
-    assert apply_undo(skip(prev, NOV(29)), NOV(29)) == prev
+def test_undo_clears_the_whole_day_rest_then_done():
+    assert log(("in", 28), ("skip", 29), ("in", 29), ("undo", 29)) == Streak(1, 1, NOV(28))
 
 
-def test_undo_clears_the_whole_day_rest_then_walk():
-    prev = Streak(4, 6, NOV(28))
-    s = checkin(skip(prev, NOV(29)), NOV(29))  # rest day, then walked anyway
-    s = checkin(s, NOV(29))                     # and again
-    assert apply_undo(s, NOV(29)) == prev
+def test_undo_twice_is_the_same_as_once():
+    assert log(("in", 28), ("in", 29), ("undo", 29), ("undo", 29)) == Streak(1, 1, NOV(28))
 
 
-def test_undo_another_day_changes_nothing():
-    s = checkin(Streak(4, 6, NOV(28)), NOV(29))
-    assert apply_undo(s, NOV(28)) is s
+# ------------------------------------------------------ editing past days ----
+
+def test_filling_in_a_forgotten_day_joins_the_streak_back_up():
+    broken = log(("in", 26), ("in", 27), ("in", 29))
+    assert broken.current == 1
+    assert log(("in", 26), ("in", 27), ("in", 29), ("in", 28)) == Streak(4, 4, NOV(29))
 
 
-def test_undo_twice_changes_nothing_the_second_time():
-    once = apply_undo(checkin(Streak(4, 6, NOV(28)), NOV(29)), NOV(29))
-    assert once.before is UNKNOWN
-    assert apply_undo(once, NOV(28)) is once
+def test_a_forgotten_day_can_become_a_rest_day():
+    assert log(("in", 27), ("in", 29), ("skip", 28)) == Streak(2, 2, NOV(29))
 
 
-def test_old_rows_without_a_snapshot_cant_be_undone():
-    s = Streak(4, 6, NOV(29))  # saved before undo existed
-    assert apply_undo(s, NOV(29)) is s
+def test_taking_back_an_earlier_day_breaks_the_streak():
+    assert log(("in", 27), ("in", 28), ("in", 29), ("undo", 28)) == Streak(1, 1, NOV(29))
 
 
-def test_check_in_again_after_undo():
-    prev = Streak(4, 6, NOV(28))
-    undone = apply_undo(checkin(prev, NOV(29)), NOV(29))
-    again = checkin(undone, NOV(29))
-    assert again == Streak(5, 6, NOV(29))
-    assert apply_undo(again, NOV(29)) == prev
+def test_changing_an_earlier_done_day_to_rest():
+    assert log(("in", 27), ("in", 28), ("in", 29), ("undo", 28), ("skip", 28)) == Streak(2, 2, NOV(29))
+
+
+def test_late_check_in_for_an_old_day_keeps_last_date():
+    assert log(("in", 29), ("in", 20)).last_date == NOV(29)
+
+
+# ---------------------------------------- streaks saved before history ----
+
+def test_history_from_an_old_streak():
+    assert days_from(Streak(3, 5, NOV(29))) == {NOV(27): DONE, NOV(28): DONE, NOV(29): DONE}
+
+
+def test_history_from_an_old_streak_ending_in_a_rest_day():
+    assert days_from(Streak(2, 5, NOV(29), last_was_skip=True)) == {NOV(27): DONE, NOV(28): DONE, NOV(29): REST}
+
+
+def test_old_best_is_kept_after_history_starts():
+    old = Streak(3, 9, NOV(28))
+    assert streak_from(checked_in(days_from(old), NOV(29)), best_floor=old.best) == Streak(4, 9, NOV(29))

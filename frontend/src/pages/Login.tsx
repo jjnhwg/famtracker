@@ -15,7 +15,7 @@ export function DotsMark() {
   );
 }
 
-/** Organizer sign up (creates the account and the family) or log in. Members never come here. */
+/** Organizer sign up (creates the account and the family) or log in. Members only log in here if they made an account for their groups. */
 export default function Login() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"signup" | "login">("signup");
@@ -112,7 +112,11 @@ export default function Login() {
         </button>
       </form>
 
-      <p className="mt-auto text-center text-[13px] leading-normal text-faint">Joining someone’s family? Just open the link they sent you.</p>
+      <p className="mt-auto text-center text-[13px] leading-normal text-faint">
+        Joining someone’s family? Just open the link they sent you.
+        <br />
+        Made an account for your groups? Use Log in above.
+      </p>
     </Screen>
   );
 }

@@ -53,3 +53,6 @@ export const DropIcon = (p: P) => <Svg {...p} d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0
 export const MailIcon = (p: P) => (
   <Svg size={40} strokeWidth={1.8} {...p} d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 7l9 6 9-6" />
 );
+export const SmileIcon = (p: P) => (
+  <Svg size={18} {...p} d="M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0zM8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01" />
+);

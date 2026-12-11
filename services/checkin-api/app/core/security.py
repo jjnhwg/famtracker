@@ -4,6 +4,9 @@
 - Member (e.g. Mom): her private link /m/<token> IS her login. Opening it sets
   a long-lived cookie, so a bookmark keeps working. Resetting the link kills
   the old one immediately (the cookie holds the token itself).
+- Member in several groups: the phone remembers every link it has opened
+  (member_keys cookie), and they can make an account (email + password) that
+  ties their profiles together, so they can switch groups on any phone.
 """
 
 import base64
@@ -17,7 +20,10 @@ from itsdangerous import URLSafeTimedSerializer
 from app.core.config import COOKIE_SECURE, PUBLIC_BASE_URL, SECRET_KEY
 
 OWNER_COOKIE = "session"
-MEMBER_COOKIE = "member_token"
+MEMBER_COOKIE = "member_token"     # the group this browser is acting in right now
+KEYS_COOKIE = "member_keys"        # every member link this browser has opened
+ACCOUNT_COOKIE = "account_session"  # a member's account (their key ring)
+MAX_KEYS = 10
 SESSION_DAYS = 60
 MEMBER_DAYS = 400  # browsers cap cookies at ~400 days
 
@@ -72,11 +78,31 @@ def set_owner_session(response: Response, user_id: str, password_hash: str) -> N
                         secure=COOKIE_SECURE, samesite="lax")
 
 
-def set_member_session(response: Response, token: str) -> None:
-    response.set_cookie(MEMBER_COOKIE, token, max_age=MEMBER_DAYS * 86400, httponly=True,
-                        secure=COOKIE_SECURE, samesite="lax")
+def _cookie(response: Response, name: str, value: str, days: int) -> None:
+    response.set_cookie(name, value, max_age=days * 86400, httponly=True, secure=COOKIE_SECURE, samesite="lax")
+
+
+def read_keys(raw: str | None) -> list[str]:
+    """The member links this browser has opened. Tokens never contain '.'."""
+    return [k for k in (raw or "").split(".") if k][:MAX_KEYS]
+
+
+def set_member_session(response: Response, token: str, known_keys: list[str]) -> None:
+    """Act as this member from now on, and add their key to the ones this browser remembers."""
+    _cookie(response, MEMBER_COOKIE, token, MEMBER_DAYS)
+    keys = [token] + [k for k in known_keys if k != token]
+    _cookie(response, KEYS_COOKIE, ".".join(keys[:MAX_KEYS]), MEMBER_DAYS)
+
+
+def account_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(SECRET_KEY, salt="account-session")
+
+
+def set_account_session(response: Response, account_id: str, password_hash: str) -> None:
+    value = account_serializer().dumps({"aid": account_id, "pf": fingerprint(password_hash)})
+    _cookie(response, ACCOUNT_COOKIE, value, MEMBER_DAYS)
 
 
 def clear_sessions(response: Response) -> None:
-    response.delete_cookie(OWNER_COOKIE)
-    response.delete_cookie(MEMBER_COOKIE)
+    for name in (OWNER_COOKIE, MEMBER_COOKIE, KEYS_COOKIE, ACCOUNT_COOKIE):
+        response.delete_cookie(name)

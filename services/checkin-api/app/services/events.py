@@ -5,7 +5,7 @@ organizer may pass a family member's userId to log on their behalf.)
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -72,26 +72,40 @@ def _unit(c: Caller, req: CheckInRequest | GoalRequest) -> str:
     return unit_for(req.habit, req.unit)
 
 
+# How far back a day can still be changed: the week the app shows.
+EDIT_WINDOW_DAYS = 7
+
+
+def _day(requested: date | None) -> date:
+    """The day an event is for: today, or a recent earlier day being edited."""
+    today = datetime.now(ZoneInfo(DEFAULT_TZ)).date()
+    day = requested or today
+    if day > today:
+        raise HTTPException(422, "Can't log a day in the future")
+    if day <= today - timedelta(days=EDIT_WINDOW_DAYS):
+        raise HTTPException(422, f"Only the last {EDIT_WINDOW_DAYS} days can be changed")
+    return day
+
+
 def check_in(c: Caller, req: CheckInRequest) -> Published:
-    return publish("HABIT_CHECKED_IN", c, req, req.userId,
-                   {"habit": req.habit, "amount": req.amount, "unit": _unit(c, req)})
+    fields = {"habit": req.habit, "amount": req.amount, "unit": _unit(c, req)}
+    if req.date:  # an edit: say which day (plain check-ins count on the day they're sent)
+        fields["date"] = _day(req.date).isoformat()
+    if req.replace:
+        fields["replace"] = True
+    return publish("HABIT_CHECKED_IN", c, req, req.userId, fields)
 
 
 def skip(c: Caller, req: SkipRequest) -> Published:
-    today = datetime.now(ZoneInfo(DEFAULT_TZ)).date()
-    day = req.date or today
-    if day > today:
-        raise HTTPException(422, "Can't skip a day in the future")
-    fields = {"habit": req.habit, "date": day.isoformat()}
+    fields = {"habit": req.habit, "date": _day(req.date).isoformat()}
     if req.reason:
         fields["reason"] = req.reason
     return publish("HABIT_SKIPPED", c, req, req.userId, fields)
 
 
 def undo(c: Caller, req: UndoRequest) -> Published:
-    """Only today can be undone: the streak service keeps one day of history."""
-    today = datetime.now(ZoneInfo(DEFAULT_TZ)).date()
-    return publish("HABIT_UNDONE", c, req, req.userId, {"habit": req.habit, "date": today.isoformat()})
+    """Take back today, or a recent earlier day."""
+    return publish("HABIT_UNDONE", c, req, req.userId, {"habit": req.habit, "date": _day(req.date).isoformat()})
 
 
 def change_goal(c: Caller, req: GoalRequest) -> Published:

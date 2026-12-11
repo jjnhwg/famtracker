@@ -4,6 +4,8 @@ import type { Me } from "./api";
 /** Who is signed in. Organizer and members share the same plain URLs. */
 export interface Session {
   me: Me;
+  /** After a change to you (like a new face), so every screen shows it right away. */
+  setMe: (me: Me) => void;
 }
 
 export function useSession(): Session {

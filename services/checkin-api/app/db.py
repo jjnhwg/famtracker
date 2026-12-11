@@ -37,6 +37,19 @@ CREATE TABLE IF NOT EXISTS family_members (
     role       TEXT NOT NULL CHECK (role IN ('owner', 'member')),
     PRIMARY KEY (family_id, user_id)
 );
+-- A member's optional sign-in, made when they're in more than one group. It's a
+-- key ring: each group still has its own member profile (users row, one family
+-- each); the account just says which profiles are the same person.
+CREATE TABLE IF NOT EXISTS accounts (
+    id            TEXT PRIMARY KEY,           -- e.g. a_5d20e9f1
+    email         TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_id TEXT REFERENCES accounts(id);
+CREATE INDEX IF NOT EXISTS users_account_id ON users (account_id);
+-- The little doodle face someone built (schemas/faces.py). NULL: show their initial.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS face JSONB;
 """
 
 

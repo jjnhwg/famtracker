@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { MemberSummary } from "../api";
 import { habitsOf } from "../api";
 import { BackIcon, CrownIcon } from "../components/Icons";
+import { asFace, FaceSvg } from "../components/Face";
 import { Avatar, ErrorBox, Spinner } from "../components/Layout";
 import { SettingsButton, Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
@@ -157,7 +158,7 @@ export default function Leaderboard() {
                       place === 0 ? "shadow-[0_0_0_3px_rgb(var(--surface)),0_0_0_5px_rgb(var(--ember))]" : "shadow-[0_0_0_3px_rgb(var(--surface)),0_0_0_5px_rgb(var(--line))]"
                     }`}
                   >
-                    {(m.name.trim()[0] ?? "?").toUpperCase()}
+                    {asFace(m.face) ? <FaceSvg face={asFace(m.face)!} className="h-full w-full" /> : (m.name.trim()[0] ?? "?").toUpperCase()}
                   </div>
                   <div className="min-w-0 max-w-full text-center">
                     <div className="truncate text-[15px] font-bold lg:text-[17px]">{isMe ? "You" : m.name}</div>
@@ -188,7 +189,7 @@ export default function Leaderboard() {
                   }`}
                 >
                   <span className="w-[22px] shrink-0 font-display text-[17px] font-extrabold text-muted lg:w-5 lg:text-lg">{rank}</span>
-                  <Avatar name={m.name} />
+                  <Avatar name={m.name} face={m.face} />
                   <div className="flex min-w-0 flex-grow flex-col gap-0.5 lg:gap-1.5">
                     <div className="flex flex-col lg:flex-row lg:justify-between lg:gap-2">
                       <span className="truncate text-[15px] font-bold">{isMe ? "You" : m.name}</span>

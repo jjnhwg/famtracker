@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { MemberSummary } from "../api";
-import { forHabit, habitLabel, habitsCovered, habitsOf, lastSevenDays } from "../api";
+import { forHabit, habitLabel, habitsCovered, habitsOf, lastSevenDays, restReason } from "../api";
 import { WeekDots } from "../components/Habit";
-import { BackIcon, CheckIcon, FlameIcon, PlusIcon, TrophyIcon } from "../components/Icons";
+import { BackIcon, CheckIcon, FlameIcon, ForwardIcon, PlusIcon, TrophyIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, primaryBtn } from "../components/Layout";
 import { SettingsButton, Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
@@ -96,7 +96,8 @@ export default function Circle() {
             m={m}
             today={summary.today}
             isMe={m.userId === me.userId}
-            checkinHref={m.userId === me.userId ? p.checkin : owner ? `${p.checkin}?for=${m.userId}` : undefined}
+            personHref={`/family/${m.userId}`}
+            checkinHref={m.userId === me.userId ? p.checkin : undefined}
             nudge={
               owner && m.userId !== me.userId && links[m.userId]
                 ? { href: smsNudge(m, links[m.userId]), sent: !!nudged[m.userId], onSend: () => setNudged((n) => ({ ...n, [m.userId]: true })) }
@@ -147,12 +148,14 @@ function PersonCard({
   m,
   today,
   isMe,
+  personHref,
   checkinHref,
   nudge,
 }: {
   m: MemberSummary;
   today: string;
   isMe: boolean;
+  personHref: string;
   checkinHref?: string;
   nudge?: { href: string; sent: boolean; onSend: () => void };
 }) {
@@ -171,7 +174,7 @@ function PersonCard({
 
   const top = (
     <>
-      <Avatar name={m.name} dark={isMe} />
+      <Avatar name={m.name} face={m.face} dark={isMe} />
       <div className="min-w-0 flex-grow">
         <div className="text-base font-semibold">{isMe ? "You" : m.name}</div>
         <div className={`text-[13px] ${total ? "text-muted" : "italic text-faint"}`}>{summary}</div>
@@ -182,13 +185,10 @@ function PersonCard({
   return (
     <article className="flex flex-col gap-3 rounded-[18px] border border-line bg-surface px-4 py-3.5 lg:p-[18px]">
       <div className="flex items-center gap-3">
-        {checkinHref ? (
-          <Link to={checkinHref} className="-m-1 flex min-w-0 flex-grow items-center gap-3 rounded-xl p-1 active:bg-chip" aria-label={isMe ? "Open my check-in" : `Log for ${m.name}`}>
-            {top}
-          </Link>
-        ) : (
-          <div className="flex min-w-0 flex-grow items-center gap-3">{top}</div>
-        )}
+        <Link to={personHref} className="-m-1 flex min-w-0 flex-grow items-center gap-3 rounded-xl p-1 hover:bg-chip active:bg-chip" aria-label={isMe ? "See how I'm doing" : `See how ${m.name} is doing`}>
+          {top}
+          <ForwardIcon size={18} className="shrink-0 text-faint" />
+        </Link>
         {covered < total && <Action m={m} isMe={isMe} checkinHref={checkinHref} nudge={nudge} />}
       </div>
 
@@ -197,11 +197,17 @@ function PersonCard({
           {habits.map((h) => {
             const v = forHabit(m, h.key);
             const n = v.streak.current;
+            const reason = restReason(m, h.key, today);
             return (
               <li key={h.key} className="flex items-center gap-2.5 rounded-[14px] bg-paper px-3 py-2.5">
                 <TodayMark today={v.today} />
                 <div className="flex min-w-0 flex-grow flex-col gap-1.5">
                   <div className="truncate text-sm font-semibold">{habitLabel(h)}</div>
+                  {reason && (
+                    <div className="break-words text-[13px] italic text-muted">
+                      <span className="sr-only">Rest day because: </span>“{reason}”
+                    </div>
+                  )}
                   <WeekDots days={lastSevenDays(v, today)} mini />
                 </div>
                 <div className="flex shrink-0 items-center gap-[3px]" aria-label={`${n} day streak`}>

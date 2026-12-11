@@ -2,16 +2,33 @@
 
 import psycopg
 from fastapi import HTTPException
+from psycopg.types.json import Jsonb
 
 from app.core import security
 from app.db import connect
 from app.dependencies import Caller
 from app.schemas.auth import LoginRequest, SignupRequest
+from app.schemas.faces import Face
 from app.schemas.families import AddMemberRequest
 
 
 def profile(c: Caller) -> dict:
-    return {"userId": c.user_id, "name": c.name, "role": c.role, "familyId": c.family_id, "familyName": c.family_name}
+    return {"userId": c.user_id, "name": c.name, "role": c.role, "familyId": c.family_id, "familyName": c.family_name,
+            "face": c.face}
+
+
+def set_face(c: Caller, face: Face | None) -> dict:
+    """Saves the face they built (None: back to their initial). With an account,
+    every group profile of theirs gets it, so they look the same in each group."""
+    value = Jsonb(face.model_dump()) if face else None
+    with connect() as conn:
+        conn.execute(
+            "UPDATE users SET face = %s WHERE id = %s OR (account_id IS NOT NULL AND account_id = "
+            "(SELECT account_id FROM users WHERE id = %s))",
+            (value, c.user_id, c.user_id),
+        )
+    c.face = face.model_dump() if face else None
+    return profile(c)
 
 
 def signup(req: SignupRequest) -> tuple[dict, str]:
@@ -32,7 +49,7 @@ def signup(req: SignupRequest) -> tuple[dict, str]:
     except psycopg.errors.UniqueViolation:
         raise HTTPException(409, "An account with that email already exists. Log in instead.") from None
     return ({"userId": user_id, "name": req.name.strip(), "role": "owner",
-             "familyId": family_id, "familyName": req.familyName.strip()}, password_hash)
+             "familyId": family_id, "familyName": req.familyName.strip(), "face": None}, password_hash)
 
 
 def login(req: LoginRequest) -> tuple[dict, str]:
@@ -44,9 +61,9 @@ def login(req: LoginRequest) -> tuple[dict, str]:
         raise HTTPException(401, "Wrong email or password")
     with connect() as conn:
         f = conn.execute(
-            "SELECT u.name, f.id, f.name FROM users u JOIN family_members m ON m.user_id = u.id "
+            "SELECT u.name, f.id, f.name, u.face FROM users u JOIN family_members m ON m.user_id = u.id "
             "JOIN families f ON f.id = m.family_id WHERE u.id = %s AND m.role = 'owner'", (row[0],)).fetchone()
-    return {"userId": row[0], "name": f[0], "role": "owner", "familyId": f[1], "familyName": f[2]}, row[1]
+    return {"userId": row[0], "name": f[0], "role": "owner", "familyId": f[1], "familyName": f[2], "face": f[3]}, row[1]
 
 
 def get_family(c: Caller, family_id: str) -> dict:
@@ -54,13 +71,13 @@ def get_family(c: Caller, family_id: str) -> dict:
         raise HTTPException(404, "Family not found")
     with connect() as conn:
         rows = conn.execute(
-            "SELECT u.id, u.name, m.role, u.access_token, u.timezone FROM family_members m "
+            "SELECT u.id, u.name, m.role, u.access_token, u.timezone, u.face FROM family_members m "
             "JOIN users u ON u.id = m.user_id WHERE m.family_id = %s ORDER BY m.role DESC, u.name",
             (family_id,),
         ).fetchall()
     members = []
-    for uid, name, role, token, tz in rows:
-        m = {"userId": uid, "name": name, "role": role, "timezone": tz}
+    for uid, name, role, token, tz, face in rows:
+        m = {"userId": uid, "name": name, "role": role, "timezone": tz, "face": face}
         if c.is_owner and token:
             m["link"] = security.member_link(token)  # only the organizer sees links
         members.append(m)
@@ -78,7 +95,7 @@ def add_member(c: Caller, family_id: str, req: AddMemberRequest) -> dict:
                      (user_id, req.name.strip(), token, tz))
         conn.execute("INSERT INTO family_members (family_id, user_id, role) VALUES (%s, %s, 'member')",
                      (family_id, user_id))
-    return {"userId": user_id, "name": req.name.strip(), "role": "member", "timezone": tz,
+    return {"userId": user_id, "name": req.name.strip(), "role": "member", "timezone": tz, "face": None,
             "link": security.member_link(token)}
 
 

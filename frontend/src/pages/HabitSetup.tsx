@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { HabitKey, MemberSummary } from "../api";
-import { HABITS, MAX_HABITS, TARGETS, YES_NO, amountText, api, customTargets, forHabit, habitLabel, habitsOf, isPreset } from "../api";
+import { HABITS, MAX_HABITS, TARGETS, YES_NO, amountText, api, customTargets, forHabit, habitLabel, habitsOf, isPreset, normalizeHabitName as normalizeName } from "../api";
 import { HabitIcon } from "../components/Habit";
 import { BackIcon, CheckIcon, FlameIcon, PlusIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, inputCls, primaryBtn } from "../components/Layout";
@@ -9,20 +9,10 @@ import { Shell } from "../components/Shell";
 import { paths, useSession } from "../session";
 import { useSummary } from "../useSummary";
 
-/** Tap-to-pick units for a habit you make; anything else can be typed. */
-const UNIT_CHIPS = ["minutes", "pages", "reps"];
-
-/** Same cleanup the API does, so "  Walk " is the built-in walk and the preview matches what's saved. */
-function normalizeName(raw: string): string {
-  const v = raw.split(/\s+/).filter(Boolean).join(" ");
-  return isPreset(v.toLowerCase()) ? v.toLowerCase() : v;
-}
-
 /**
  * Pick (or change) a daily habit: what, and how much each day. Saved as a GOAL_CHANGED event.
  * The list shows only the habits this person already has; anything new is made with "Create your own".
- * A habit you make yourself is yes/no ("Wake up early") unless you give it a unit ("Stretch" in minutes),
- * which adds a daily amount.
+ * A habit you make yourself is yes/no ("Wake up early"): no unit, no daily amount.
  */
 export default function HabitSetup() {
   const session = useSession();
@@ -36,7 +26,6 @@ export default function HabitSetup() {
   const [custom, setCustom] = useState("");
   const [wantsNew, setCreating] = useState(false); // making a new habit of your own
   const [newName, setNewName] = useState("");
-  const [newUnit, setNewUnit] = useState(""); // optional: blank means a yes/no habit
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -55,16 +44,14 @@ export default function HabitSetup() {
   const typedName = normalizeName(newName);
   const key: HabitKey = creating ? typedName : (habit ?? current[0].key);
   const existing = current.find((h) => h.key === key);
-  const unitClean = newUnit.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-  const unit = isPreset(key) ? HABITS.find((h) => h.key === key)!.unit : existing ? (existing.unit ?? "times") : unitClean || YES_NO;
+  const unit = isPreset(key) ? HABITS.find((h) => h.key === key)!.unit : existing ? (existing.unit ?? "times") : YES_NO;
   const yesNo = unit === YES_NO; // nothing to count, so no amount to pick
   const targets = isPreset(key) ? TARGETS[key] : customTargets(unit);
   const customN = parseInt(custom, 10);
   const amount = yesNo ? 1 : custom ? (customN > 0 && customN <= 1440 ? customN : null) : (target ?? existing?.target ?? targets[1]);
   const nameError = creating && typedName.length > 40 ? "Keep the name under 40 characters" : null;
   const nothingToChange = yesNo && !!existing; // a yes/no habit they already have: no amount to change
-  const unitError = creating && unitClean.length > 20 ? "Keep the unit under 20 characters" : null;
-  const ready = !!amount && !!key && !nameError && !unitError && !nothingToChange;
+  const ready = !!amount && !!key && !nameError && !nothingToChange;
   const back = forId ? `${p.checkin}?for=${forId}` : p.checkin;
 
   function pick(k: HabitKey) {
@@ -165,47 +152,6 @@ export default function HabitSetup() {
                   <span className="text-[12px] text-muted">Start with a verb, so it reads “Did you wake up early today?”</span>
                   {nameError && <span className="text-[13px] font-medium text-ember">{nameError}</span>}
                 </label>
-                {!isPreset(key) && !existing && (
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-sm font-semibold">
-                      Unit <span className="font-normal text-muted">(optional)</span>
-                    </span>
-                    <div className="flex flex-wrap gap-2" role="group" aria-label="Unit">
-                      {UNIT_CHIPS.map((u) => {
-                        const on = unitClean === u;
-                        return (
-                          <button
-                            key={u}
-                            type="button"
-                            aria-pressed={on}
-                            onClick={() => {
-                              setNewUnit(on ? "" : u); // tap again to go back to yes/no
-                              setTarget(null);
-                              setCustom("");
-                            }}
-                            className={`min-h-10 rounded-full border px-4 text-[14px] ${on ? "border-done bg-done font-semibold text-on-done" : "border-field bg-surface font-medium"}`}
-                          >
-                            {u}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input
-                      className={`${inputCls} h-11 text-[15px]`}
-                      placeholder="Or type your own (e.g. laps)"
-                      maxLength={30}
-                      value={UNIT_CHIPS.includes(unitClean) ? "" : newUnit}
-                      onChange={(e) => {
-                        setNewUnit(e.target.value);
-                        setTarget(null);
-                        setCustom("");
-                      }}
-                      aria-label="Your own unit"
-                    />
-                    <span className="text-[12px] text-muted">Leave it blank if you just do it or don’t, like waking up early.</span>
-                    {unitError && <span className="text-[13px] font-medium text-ember">{unitError}</span>}
-                  </div>
-                )}
                 {existing && <p className="text-[13px] text-muted">{mine ? "You already have" : `${subject.name} already has`} this one{yesNo ? "." : ", so saving changes its daily amount."}</p>}
               </div>
             )}
@@ -251,7 +197,7 @@ export default function HabitSetup() {
           <section className="flex flex-col gap-2.5">
             <h2 className="text-sm font-semibold">How your family sees {mine ? "you" : subject.name}</h2>
             <div className="flex items-center gap-3 rounded-[18px] border border-line bg-surface px-4 py-3.5">
-              <Avatar name={subject.name} dark={mine} />
+              <Avatar name={subject.name} face={subject.face} dark={mine} />
               <div className="min-w-0 flex-grow">
                 <div className="font-semibold">{subject.name}</div>
                 <div className="truncate text-sm text-muted">{amount && key ? habitLabel({ key, target: amount, unit }) : "…"}</div>
@@ -311,7 +257,6 @@ function AddHabit({
   const ideas = IDEAS.filter((i) => !has(i.key)).slice(0, 6);
   const [ideaIdx, setIdeaIdx] = useState(0);
   const [ownName, setOwnName] = useState("");
-  const [ownUnit, setOwnUnit] = useState(""); // blank: yes/no
   const [target, setTarget] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -319,7 +264,7 @@ function AddHabit({
   const typed = normalizeName(ownName);
   const idea = typed ? null : (ideas[ideaIdx] ?? null);
   const key: HabitKey = idea ? idea.key : typed;
-  const unit = isPreset(key) ? HABITS.find((h) => h.key === key)!.unit : idea ? (idea.unit ?? YES_NO) : ownUnit || YES_NO;
+  const unit = isPreset(key) ? HABITS.find((h) => h.key === key)!.unit : idea ? (idea.unit ?? YES_NO) : YES_NO;
   const yesNo = unit === YES_NO;
   const targets = isPreset(key) ? TARGETS[key] : customTargets(unit);
   const amount = yesNo ? 1 : (target ?? idea?.target ?? targets[1]);
@@ -411,33 +356,6 @@ function AddHabit({
                     setTarget(null);
                   }}
                 />
-                {typed && !isPreset(key) && (
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-sm font-semibold">
-                      Count it in <span className="font-normal text-muted">(optional)</span>
-                    </span>
-                    <div className="flex flex-wrap gap-2" role="group" aria-label="Unit">
-                      {UNIT_CHIPS.map((u) => {
-                        const on = ownUnit === u;
-                        return (
-                          <button
-                            key={u}
-                            type="button"
-                            aria-pressed={on}
-                            onClick={() => {
-                              setOwnUnit(on ? "" : u);
-                              setTarget(null);
-                            }}
-                            className={`min-h-10 rounded-full border px-4 text-[14px] ${on ? "border-done bg-done font-semibold text-on-done" : "border-field bg-surface font-medium"}`}
-                          >
-                            {u}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <span className="text-[12px] text-muted">Leave it off if you just do it or don’t.</span>
-                  </div>
-                )}
                 {problem && <span className="text-[13px] font-medium text-ember">{problem}</span>}
               </div>
 

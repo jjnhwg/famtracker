@@ -1,7 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Family, HabitKey, Member, MemberSummary } from "../api";
-import { api, browserTimezone, habitLabel, habitsOf } from "../api";
+import { HABITS, TARGETS, YES_NO, api, browserTimezone, habitLabel, habitsOf, isPreset, normalizeHabitName } from "../api";
 import { HabitIcon } from "../components/Habit";
 import { BackIcon, ChatIcon } from "../components/Icons";
 import { Avatar, ErrorBox, Spinner, inputCls, primaryBtn, secondaryBtn } from "../components/Layout";
@@ -96,7 +96,7 @@ export default function Invite() {
             <InviteForm
               familyId={me.familyId}
               defaultTz={owner?.timezone ?? browserTimezone()}
-              publishGoal={(userId, key, target) => publish(() => api.setGoal(key, target, userId), userId)}
+              publishGoal={(userId, key, target, unit) => publish(() => api.setGoal(key, target, userId, unit), userId)}
               onDone={async (name, link) => {
                 setCreated({ name, link });
                 await loadFamily();
@@ -127,25 +127,43 @@ function InviteForm({
 }: {
   familyId: string;
   defaultTz: string;
-  publishGoal: (userId: string, key: HabitKey, target: number) => Promise<unknown>;
+  publishGoal: (userId: string, key: HabitKey, target: number, unit?: string) => Promise<unknown>;
   onDone: (name: string, link: string) => void;
 }) {
   const [name, setName] = useState("");
   const [preset, setPreset] = useState(0);
+  const [ownName, setOwnName] = useState(""); // a habit the organizer writes for them
+  const [writing, setWriting] = useState(false); // tapped "write your own": no preset chip is picked
+  const [ownAmount, setOwnAmount] = useState<number | null>(null);
   const [tz, setTz] = useState(defaultTz);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Writing your own habit takes over from the preset chips, as soon as you tap into the box.
+  const typed = normalizeHabitName(ownName);
+  const ownMode = writing || !!typed;
+  // A habit they write is yes/no (no unit); typing a built-in name keeps its usual unit.
+  const ownUnitFinal = isPreset(typed) ? HABITS.find((h) => h.key === typed)!.unit : YES_NO;
+  const ownYesNo = ownUnitFinal === YES_NO;
+  const ownTargets = isPreset(typed) ? TARGETS[typed] : [];
+  const ownTarget = ownYesNo ? 1 : (ownAmount ?? ownTargets[1]);
+  const goal: { key: HabitKey; target: number; unit?: string } | null = typed
+    ? { key: typed, target: ownTarget, unit: ownUnitFinal }
+    : !ownMode && PRESETS[preset].key
+      ? { key: PRESETS[preset].key!, target: PRESETS[preset].target }
+      : null;
+  const ownError = typed.length > 40 ? "Keep the name under 40 characters" : null;
+
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (ownError) return;
     setBusy(true);
     setError(null);
     try {
       const r = await api.addMember(familyId, { name: name.trim(), timezone: tz });
-      const pick = PRESETS[preset];
-      if (pick.key) {
+      if (goal) {
         try {
-          await publishGoal(r.userId, pick.key, pick.target);
+          await publishGoal(r.userId, goal.key, goal.target, goal.unit);
         } catch {
           /* they can still pick it themselves */
         }
@@ -170,13 +188,17 @@ function InviteForm({
         <legend className="mb-2 text-sm font-semibold">What habit?</legend>
         <div className="flex flex-wrap gap-2">
           {PRESETS.map((h, i) => {
-            const on = i === preset;
+            const on = !ownMode && i === preset;
             return (
               <button
                 key={h.label}
                 type="button"
                 aria-pressed={on}
-                onClick={() => setPreset(i)}
+                onClick={() => {
+                  setPreset(i);
+                  setOwnName("");
+                  setWriting(false);
+                }}
                 className={`flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-[15px] ${on ? "border-done bg-done font-semibold text-on-done" : "border-field bg-surface font-medium"}`}
               >
                 {h.key && <HabitIcon habit={h.key} size={16} />}
@@ -185,9 +207,51 @@ function InviteForm({
             );
           })}
         </div>
+        <label htmlFor="own-habit" className="mt-4 text-sm font-semibold">
+          Or write your own
+        </label>
+        <input
+          id="own-habit"
+          className={`${inputCls} mt-2 h-11 text-[15px]`}
+          placeholder="e.g. Call Grandma"
+          maxLength={60}
+          value={ownName}
+          onFocus={() => setWriting(true)}
+          onChange={(e) => {
+            setOwnName(e.target.value);
+            setWriting(true);
+            setOwnAmount(null);
+          }}
+        />
+
+        {typed && !ownYesNo && (
+          <div className="mt-3 flex flex-col gap-1.5">
+            <span className="text-sm font-semibold">How much each day?</span>
+            <div className="grid grid-cols-4 gap-2" role="group" aria-label="Daily amount">
+              {ownTargets.map((n) => {
+                const on = ownTarget === n;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setOwnAmount(n)}
+                    className={`flex min-h-[52px] flex-col items-center justify-center rounded-[14px] border-2 font-display text-lg font-semibold ${on ? "border-done bg-done text-on-done" : "border-line bg-surface active:bg-chip"}`}
+                  >
+                    {n}
+                    <span className={`font-sans text-[11px] font-medium ${on ? "opacity-80" : "text-muted"}`}>{ownUnitFinal}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {ownError && <span className="mt-2 text-[13px] font-medium text-ember">{ownError}</span>}
+
         <p className="mt-2 text-[13px] text-muted">
-          {PRESETS[preset].key
-            ? "They can change it or the amount any time."
+          {goal
+            ? `They’ll start with: ${habitLabel(goal).toLowerCase()} a day. They can change it any time.`
             : "They’ll choose a habit the first time they open the link."}
         </p>
       </fieldset>
@@ -204,7 +268,7 @@ function InviteForm({
       </details>
 
       {error && <ErrorBox message={error} />}
-      <button className={primaryBtn} disabled={busy || !name.trim()}>
+      <button className={primaryBtn} disabled={busy || !name.trim() || !!ownError}>
         {busy ? "Making their link…" : "Make their link"}
       </button>
     </form>
@@ -267,7 +331,7 @@ function PersonRow({ m, s, onChanged }: { m: Member; s?: MemberSummary; onChange
   return (
     <article className="flex flex-col gap-3 rounded-[18px] border border-line bg-surface px-4 py-3.5">
       <div className="flex items-center gap-3">
-        <Avatar name={m.name} />
+        <Avatar name={m.name} face={m.face} />
         <div className="min-w-0 flex-grow">
           <div className="font-semibold">{m.name}</div>
           <div className="truncate text-sm text-muted">{habits.length ? habits.map(habitLabel).join(" · ") : "No habit yet"}</div>

@@ -7,6 +7,7 @@ topic from the earliest event Kafka still has, rebuilding habit_streaks.
 
 Handles: HABIT_CHECKED_IN (walked today), HABIT_SKIPPED (planned rest day),
 HABIT_UNDONE (take back a day's check-ins and rest day).
+Any of them can carry a "date": an edit to an earlier day.
 Ignores: GOAL_CHANGED (a target change doesn't affect streaks).
 
   main.py        wiring: group name + which handler gets which event type
